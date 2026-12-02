@@ -1,0 +1,164 @@
+use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+
+const APP_URL: &str = "https://www.omni-x.co.in/chat";
+
+fn can_open_web_page(url: &Url) -> bool {
+    url.scheme() == "https" && !requires_system_browser(url)
+}
+
+fn can_navigate(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => can_open_web_page(url),
+        "tauri" => url.host_str() == Some("localhost"),
+        // Windows and Android use an HTTP origin for the bundled help screen.
+        "http" => url.host_str() == Some("tauri.localhost"),
+        _ => false,
+    }
+}
+
+fn requires_system_browser(url: &Url) -> bool {
+    url.host_str() == Some("accounts.google.com")
+}
+
+fn bundled_page(path: &str) -> Url {
+    let origin = if cfg!(any(target_os = "windows", target_os = "android")) {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    };
+    Url::parse(&format!("{origin}/{path}")).expect("bundled URL")
+}
+
+fn show_sign_in_help<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("main") {
+        window.navigate(bundled_page("sign-in.html"))?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let mut config = app
+                .config()
+                .app
+                .windows
+                .first()
+                .expect("Omnix window configuration")
+                .clone();
+            config.url = WebviewUrl::External(APP_URL.parse()?);
+            let handle = app.handle().clone();
+            let builder =
+                WebviewWindowBuilder::from_config(app, &config)?.on_navigation(move |url| {
+                    if requires_system_browser(url) {
+                        let handle = handle.clone();
+                        let _ = handle.clone().run_on_main_thread(move || {
+                            if let Err(error) = show_sign_in_help(&handle) {
+                                eprintln!("Could not display sign-in help: {error}");
+                            }
+                        });
+                    }
+                    can_navigate(url)
+                });
+            #[cfg(debug_assertions)]
+            let builder = builder.on_page_load(|_, event| {
+                if event.event() == tauri::webview::PageLoadEvent::Finished
+                    && event.url().origin() == Url::parse(APP_URL).expect("workspace URL").origin()
+                {
+                    match event.url().path() {
+                        "/login" => eprintln!("Omnix sign-in loaded"),
+                        "/chat" => eprintln!("Omnix workspace loaded"),
+                        _ => {}
+                    }
+                }
+            });
+            #[cfg(desktop)]
+            let builder = desktop_menu(app.handle(), builder)?.on_new_window(|url, _| {
+                if can_open_web_page(&url) {
+                    tauri::webview::NewWindowResponse::Allow
+                } else {
+                    tauri::webview::NewWindowResponse::Deny
+                }
+            });
+            builder.build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("could not start Omnix");
+}
+
+#[cfg(desktop)]
+fn desktop_menu<'a, R: tauri::Runtime>(
+    handle: &tauri::AppHandle<R>,
+    builder: WebviewWindowBuilder<'a, R, tauri::App<R>>,
+) -> tauri::Result<WebviewWindowBuilder<'a, R, tauri::App<R>>> {
+    use tauri::menu::{Menu, MenuItem, Submenu};
+    let workspace = MenuItem::with_id(handle, "workspace", "Open Workspace", true, None::<&str>)?;
+    let reload = MenuItem::with_id(handle, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
+    let help = MenuItem::with_id(
+        handle,
+        "connection-help",
+        "Connection Help",
+        true,
+        None::<&str>,
+    )?;
+    let menu = Menu::default(handle)?;
+    menu.append(&Submenu::with_items(
+        handle,
+        "Workspace",
+        true,
+        &[&workspace, &reload, &help],
+    )?)?;
+    Ok(builder.menu(menu).on_menu_event(|window, event| {
+        let Some(webview) = window.get_webview_window("main") else {
+            return;
+        };
+        let result = match event.id().as_ref() {
+            "workspace" => webview.navigate(Url::parse(APP_URL).expect("workspace URL")),
+            "reload" => webview.reload(),
+            "connection-help" => webview.navigate(bundled_page("index.html")),
+            _ => return,
+        };
+        if let Err(error) = result {
+            eprintln!("Workspace menu action failed: {error}");
+        }
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destination_is_the_authenticated_omnix_entry_point() {
+        let url = Url::parse(APP_URL).unwrap();
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("www.omni-x.co.in"));
+        assert_eq!(url.path(), "/chat");
+        assert!(can_navigate(&url));
+    }
+
+    #[test]
+    fn webview_blocks_disallowed_oauth_and_insecure_local_file_navigation() {
+        for target in [
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            "http://www.omni-x.co.in",
+            "file:///etc/hosts",
+            "data:text/html,example",
+            "omnix://open",
+        ] {
+            assert!(!can_navigate(&Url::parse(target).unwrap()));
+        }
+    }
+
+    #[test]
+    fn bundled_sign_in_help_is_available_on_each_platform_origin() {
+        for target in [
+            "tauri://localhost/sign-in.html",
+            "http://tauri.localhost/sign-in.html",
+        ] {
+            assert!(can_navigate(&Url::parse(target).unwrap()));
+        }
+    }
+}

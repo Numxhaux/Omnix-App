@@ -1,34 +1,42 @@
-# Omnix App Prototype
+# Omnix App
 
-Review the signed-in Omnix experience at laptop and phone widths. The prototype is a responsive browser app with bundled fixtures, fonts, and icons. It opens in Atlas Studio with a blank draft on first launch. All interactions run locally.
+Omnix App packages the existing authenticated Omnix client in a Tauri application. It starts at [Omnix Chat](https://www.omni-x.co.in/chat). The deployed application owns sign-in, workspaces, conversations, citations, records, and integrations. An internet connection and an Omnix account are required.
 
-## Run
+The installed app uses the deployed Omnix interface. Email and password sign-in use the existing Omnix account flow. Google authorization requires a system browser. Selecting Google authorization in the embedded app shows the email sign-in alternative. Native Google single sign-on requires a separate browser callback integration.
 
-From this directory, start a static server and open [the prototype](http://127.0.0.1:4173).
+The desktop **Workspace** menu opens the workspace, reloads the current page, and provides connection help. Remote pages receive no Tauri capabilities. The package contains no seed records, simulated writes, test identities, demo responses, or service credentials.
+
+## Build
+
+Install [Tauri’s platform prerequisites](https://v2.tauri.app/start/prerequisites/) and Node.js, then run:
 
 ```sh
-python3 -m http.server 4173 --bind 127.0.0.1
+npm ci
+npm test
 ```
 
-Drafts, uploaded file names, decisions, inbox read states, filters, scroll positions, and preferences are stored in this browser. Clear this origin’s site data or use a private window to start fresh. Attachment selection keeps names only.
-
-## Review checklist
-
-| Flow | What to try |
+| Target | Command |
 | --- | --- |
-| Citation trail | Open **Conversations → Release readiness**, type a draft, scroll to **Open decision**, open **Review setup instructions**, then go back twice. Check that the draft, scroll position, and focus return. Desktop keeps the thread beside the decision preview. Mobile opens a single decision screen. Try **Open full record** and **Copy response** as well. |
-| Composer | Use **Review release readiness**, edit the prompt, then send. Stop partway through and retry. The partial output stays visible after Stop, and Retry reuses the original prompt. Use **Attach files** to select a file, remove it, or test progress and retry with **Add setup notes**. |
-| Workspace scope | Switch between **Atlas Studio** and **Harbor Labs**. Each workspace has distinct threads and records, and retains its own drafts, filters, and thread scroll positions. The workspace hub links to Decisions, Tasks, Initiatives, Sources, Team, and GitHub issues. Filter decisions by status or create a locally saved decision. |
-| Search and inbox | **Find a decision** presets the Records filter. Try all four filters, then open and return from a result. In Inbox, open Maya Chen’s mention from **Unread** and check that it leaves the unread view. |
-| Settings | Open Account, Appearance, Notifications, Security, and CLI Devices. Appearance applies theme, text size, and Reduce Motion locally. Service-backed actions display a disabled state and a reason. |
-| Failure states | Open **Prototype scenarios** in the title bar. **Offline** and **Fail next send** keep the composer draft available for retry. **Lost workspace access** opens Fieldnote, which has restricted records and a way to switch back. |
+| macOS app bundle | `npm run tauri -- build --bundles app -- --locked` |
+| Windows installer on Windows | `npm run tauri -- build --bundles nsis -- --locked` |
+| Android debug APK | `npm run tauri -- android init --ci`, then `npm run tauri -- android build --debug --apk` |
+| iOS build on a Mac with Xcode | `npm run tauri -- ios init --ci`, then `npm run tauri -- ios build` with the Apple development team and signing environment configured |
 
-## Browser checks
+The macOS bundle is under `src-tauri/target/release/bundle/macos` for a release build or `src-tauri/target/debug/bundle/macos` for a debug build. Android or iOS initialization is only needed once per checkout if the native project is absent. The debug Android build is for device testing. Public distribution requires platform signing, store configuration where applicable, and platform-specific validation.
 
-`verify.cjs` exercises the main flows with Playwright in Chrome. Start the server first. If Playwright is already installed elsewhere, set `PLAYWRIGHT_MODULE` to its module directory. Set `OMNIX_SCREENSHOTS` to a directory to capture the home and citation screens.
+## Local build artifacts
 
-```sh
-node verify.cjs
-```
+The local `artifacts/` directory contains an ad-hoc signed Apple Silicon macOS app ZIP, an ARM64 Android debug APK, and an unsigned x64 Windows test installer. macOS launch and bundle signature checks passed. The Android package signature and ABI checked out. The Windows installer was cross-built on macOS and requires execution testing on Windows. The iOS Xcode project was generated and requires full Xcode and a simulator runtime or signing identity to build.
 
-The phone checks use browser viewport and touch emulation. Native keyboard, safe-area behavior on hardware, and pixel matching against the Figma boards still need review. This prototype uses the written interaction brief and Omnix’s repository assets and route inventory because the supplied Figma boards were inaccessible in the build environment.
+## Verification on December 3, 2026
+
+- Three native-shell navigation tests passed.
+- Deployed desktop and mobile browser tests passed with a disposable authenticated account. Live API checks covered creating and reading a decision, linking a task, workspace search, and inbox reads. Test workspace records and the account were removed.
+- The live AI stream returned `AI response is unavailable.` after returning sources. The deployed readiness endpoint also returned HTTP 503. Successful generation, Stop/Retry against a working stream, and AI-generated citation navigation remain unverified.
+- Public test registration returned a confirmation-email error. The authenticated test account was provisioned separately, and password sign-in succeeded.
+
+## Verify
+
+- Start the installed app with a fresh profile and confirm it advances to Omnix sign-in. Use an authorized test account for a complete sign-in and workspace check.
+- Review conversation send, stop, retry and citation navigation with real records. Verify search and inbox against the selected workspace, then switch workspaces and repeat.
+- Check the packaged app on its target device, including window or safe-area behavior, keyboard navigation, file selection, clipboard, and session recovery.
