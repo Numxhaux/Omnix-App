@@ -2164,6 +2164,7 @@ dependencies = [
 name = "omnix"
 version = "0.1.4"
 dependencies = [
+ "base64 0.23.1",
  "open",
  "serde_json",
  "tauri",

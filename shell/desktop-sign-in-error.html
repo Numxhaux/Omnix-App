@@ -6,11 +6,15 @@
   <title>Sign in to Omnix</title>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="desktop-access">
   <main>
+    <div class="brand"><span aria-hidden="true"></span>Omnix</div>
     <h1>Sign-in couldn’t finish</h1>
-    <p>Try Google sign-in again or sign in with email.</p>
-    <a href="https://www.omni-x.co.in/login?redirect=%2Fchat">Return to sign-in</a>
+    <p>Return to the browser to try again, or sign in with email.</p>
+    <div class="actions">
+      <a class="primary" href="https://www.omni-x.co.in/login?redirect=%2Fchat&amp;desktopSignIn=retry">Try again</a>
+      <a href="https://www.omni-x.co.in/login?redirect=%2Fchat&amp;desktopSignIn=email">Sign in with email</a>
+    </div>
   </main>
 </body>
 </html>
