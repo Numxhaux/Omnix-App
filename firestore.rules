@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Omnix enforces workspace membership through its server API.
+    // Only trusted server identities may access migrated records.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

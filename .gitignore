@@ -1,3 +1,7 @@
 node_modules/
 .DS_Store
 artifacts/
+src-tauri/gen/android/app/google-services.json
+firebase-debug.log*
+firestore-debug.log*
+supabase/.temp/

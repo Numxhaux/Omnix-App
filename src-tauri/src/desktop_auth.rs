@@ -10,18 +10,32 @@ use uuid::Uuid;
 use crate::{LOGIN_URL, bundled_page, chrome_auth};
 
 pub(crate) const CANCEL_PATH: &str = "cancel-browser-sign-in";
+pub(crate) const REOPEN_PATH: &str = "reopen-browser-sign-in";
 const TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
-pub(crate) struct DesktopSignIn(Mutex<Option<Sender<()>>>);
+pub(crate) struct DesktopSignIn(Mutex<Option<Sender<BrowserAction>>>);
+
+enum BrowserAction {
+    Cancel,
+    Reopen,
+}
 
 impl DesktopSignIn {
     pub(crate) fn cancel(&self) -> bool {
+        self.send(BrowserAction::Cancel)
+    }
+
+    pub(crate) fn reopen(&self) {
+        self.send(BrowserAction::Reopen);
+    }
+
+    fn send(&self, action: BrowserAction) -> bool {
         self.0
             .lock()
             .expect("desktop sign-in state")
             .as_ref()
-            .is_some_and(|pending| pending.send(()).is_ok())
+            .is_some_and(|pending| pending.send(action).is_ok())
     }
 }
 
@@ -71,7 +85,7 @@ pub(crate) fn start(app: AppHandle, challenge: String) {
     });
 }
 
-fn open_and_wait(challenge: &str, cancelled: &Receiver<()>) -> Outcome {
+fn open_and_wait(challenge: &str, actions: &Receiver<BrowserAction>) -> Outcome {
     let Ok(server) = Server::http(("127.0.0.1", 0)) else {
         return Outcome::Failed;
     };
@@ -85,7 +99,9 @@ fn open_and_wait(challenge: &str, cancelled: &Receiver<()>) -> Outcome {
     if !open_browser(request.as_str()) {
         return Outcome::Failed;
     }
-    wait_for_callback(&server, &redirect, cancelled, TIMEOUT)
+    wait_for_callback(&server, &redirect, actions, TIMEOUT, || {
+        open_browser(request.as_str());
+    })
 }
 
 fn open_browser(url: &str) -> bool {
@@ -99,14 +115,17 @@ fn open_browser(url: &str) -> bool {
 fn wait_for_callback(
     server: &Server,
     redirect: &Url,
-    cancelled: &Receiver<()>,
+    actions: &Receiver<BrowserAction>,
     timeout: Duration,
+    reopen: impl Fn(),
 ) -> Outcome {
     let deadline = Instant::now() + timeout;
     let address = redirect.authority();
     while Instant::now() < deadline {
-        if cancelled.try_recv().is_ok() {
-            return Outcome::Cancelled;
+        match actions.try_recv() {
+            Ok(BrowserAction::Cancel) => return Outcome::Cancelled,
+            Ok(BrowserAction::Reopen) => reopen(),
+            Err(_) => {}
         }
         let request = match server.recv_timeout(Duration::from_millis(150)) {
             Ok(Some(request)) => request,
@@ -190,10 +209,15 @@ mod tests {
         let address = server.server_addr().to_ip().unwrap();
         let path = "/omnix/oauth/current-attempt";
         let redirect = Url::parse(&format!("http://{address}{path}")).unwrap();
-        let (_cancel, cancelled) = mpsc::channel();
+        let (actions, received) = mpsc::channel();
+        let (reopened, browser) = mpsc::channel();
         let listener = thread::spawn(move || {
-            wait_for_callback(&server, &redirect, &cancelled, Duration::from_secs(3))
+            wait_for_callback(&server, &redirect, &received, Duration::from_secs(3), || {
+                reopened.send(()).unwrap();
+            })
         });
+        actions.send(BrowserAction::Reopen).unwrap();
+        browser.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(get(address, "example.com", path).starts_with("HTTP/1.1 404"));
         assert!(
             get(address, &address.to_string(), "/omnix/oauth/old-attempt")
@@ -225,9 +249,9 @@ mod tests {
         let server = Server::http(("127.0.0.1", 0)).unwrap();
         let redirect = Url::parse("http://127.0.0.1/omnix/oauth/attempt").unwrap();
         let (cancel, cancelled) = mpsc::channel();
-        cancel.send(()).unwrap();
+        cancel.send(BrowserAction::Cancel).unwrap();
         assert!(matches!(
-            wait_for_callback(&server, &redirect, &cancelled, Duration::from_secs(1)),
+            wait_for_callback(&server, &redirect, &cancelled, Duration::from_secs(1), || {}),
             Outcome::Cancelled
         ));
     }

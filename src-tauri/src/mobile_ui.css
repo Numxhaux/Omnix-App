@@ -1,0 +1,90 @@
+.phone .topbar{border-bottom:1px solid var(--line);display:grid;align-items:center;grid-template-columns:48px minmax(0,1fr) 48px;gap:4px;padding:0 8px;min-height:49px;flex:none}
+.phone .workspace-topbar{grid-template-columns:minmax(0,1fr) 48px}
+.phone .phone-workspace{justify-self:start;justify-content:flex-start;min-width:0;max-width:100%;min-height:48px;padding:0 6px;font-size:17px;font-weight:680}
+.phone .workspace-name{overflow:hidden;text-overflow:ellipsis}
+.phone .phone-workspace > svg{color:var(--sub);width:14px;height:14px}
+.phone .topbar .brand{justify-content:center;font-size:14px;font-weight:680;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.phone .topbar button.icon{width:48px;min-height:48px}
+.phone .topbar .mark{width:24px;height:24px;border-radius:6px}
+.phone .phone-workspace .mark{width:30px;height:30px;border-radius:7px}
+.phone .phone-profile{position:relative}
+.phone .phone-profile :is(.avatar,img){width:32px;height:32px;border-radius:50%}
+.phone .phone-profile .avatar{font-size:12px}
+.phone .phone-profile img{position:absolute;inset:0;margin:auto;object-fit:cover;background:var(--paper)}
+.phone .phone-body{overflow:auto;flex:1;min-height:0}
+.phone h1{font-size:28px}
+.phone h2{font-size:19px}
+.phone h3{font-size:15px}
+.phone .heading p{max-width:32ch}
+.phone button:not(.record-row){min-height:44px}
+.phone .segments,.phone .tabs{padding-bottom:8px}
+.phone .segments button,.phone .tabs button{font-size:12px}
+.phone .record-row{min-height:52px;padding:7px 12px}
+.phone .navtab{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);padding:1px 8px 0;gap:2px;flex:none;background:var(--paper)}
+.phone .navtab button{display:grid;place-items:center;align-content:center;gap:2px;font-size:10px;border:0;color:var(--sub);background:none;padding:3px;min-height:48px;font-weight:670}
+.phone .navtab button[aria-current=page]{color:var(--blue-on);background:var(--blue-soft)}
+.phone .mobile-composer{padding:8px 11px;border-top:1px solid var(--line);background:var(--paper);flex:none}
+.phone .mobile-composer form{display:grid;gap:6px}
+.phone .mobile-composer input{width:100%;min-height:44px}
+.phone .mobile-composer .tools{gap:4px}
+.phone .state{min-height:230px}
+.phone .auth{min-height:auto;padding:0;background:none;place-items:start}
+.phone .native-settings-panel{margin-top:15px;gap:13px}
+.phone .profile-identity{padding:11px;gap:9px;flex-wrap:wrap}
+.phone .profile-picture{width:45px;height:45px}
+.phone .profile-intro p{font-size:11px}
+.phone .profile-actions{margin-left:auto}
+.phone .profile-actions button{font-size:12px;padding-inline:7px}
+.phone .setting-row{padding:8px 11px;gap:8px;min-height:60px}
+.phone .settings-link{min-height:44px}
+.phone .setting-value:has(.inline-name){grid-column:span 2}
+
+:host([data-platform]) { inset:0; --phone-safe-top:env(safe-area-inset-top, 0px); --phone-safe-bottom:env(safe-area-inset-bottom, 0px); background:var(--paper); font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+/* Android applies system insets in MainActivity. */
+:host([data-platform="android"]) { --phone-safe-top:0px; --phone-safe-bottom:0px; font-family:Roboto, system-ui, sans-serif; }
+.phone { display:flex; flex-direction:column; width:100%; height:var(--phone-height, 100dvh); padding-top:var(--phone-safe-top); padding-bottom:var(--phone-safe-bottom); background:var(--paper); }
+.phone > .viewport { min-height:0; display:flex; flex-direction:column; overscroll-behavior:contain; }
+.phone .offline-cache { margin:0; padding:6px 17px; background:var(--blue-soft); color:var(--blue-on); font-size:12px; }
+.phone .phone-body, .phone > .viewport > .content { padding:12px 14px; }
+.phone .content > * + * { margin-top:14px; }
+.phone .heading { flex-wrap:nowrap; align-items:flex-start; }
+.phone .heading p { margin-top:4px; }
+.phone .heading .icon { width:44px; flex:none; }
+.phone .topbar button.icon { padding:0; }
+.phone .navtab button { -webkit-tap-highlight-color:transparent; }
+:host([data-platform="android"]) .navtab button[aria-current="page"]{background:none}
+:host([data-platform="android"]) .navtab button[aria-current="page"] svg{width:44px;padding:3px 12px;height:26px;border-radius:999px;background:var(--blue-soft)}
+:host([data-keyboard]) .navtab { display:none; }
+:host([data-keyboard]) .phone { padding-bottom:0; }
+.phone input:not([type=checkbox]):not([type=radio]), .phone textarea, :host([data-platform]) dialog input:not([type=checkbox]), :host([data-platform]) dialog textarea, :host([data-platform]) dialog select { font-size:16px; }
+.phone .record-row .grow { overflow-wrap:anywhere; }
+.phone .record-row > svg { flex:none; }
+.phone .mobile-static-row { display:flex; align-items:center; gap:7px; }
+.phone .chat-layout { flex:1; min-height:0; }
+.phone-chat { display:flex; flex-direction:column; flex:1; min-height:0; }
+.phone-chat .phone-body { flex:1; }
+.phone .mobile-composer textarea { width:100%; min-height:44px; max-height:105px; resize:none; padding:10px; }
+.phone .mobile-composer .row > button { width:44px; flex:none; }
+.phone .mobile-composer .tools { flex-wrap:wrap; }
+.phone .chat-layout main { padding:0; gap:0; }
+.phone .chat-layout main > div:first-child { padding:20px 17px 12px; }
+.phone .chat-layout .transcript { padding:8px 17px 20px; }
+.phone .chat-layout .bubble { min-width:0; }
+.phone .message-list > button { align-self:flex-start; }
+.phone .tabs { margin-top:16px; }
+.phone .tabs button { min-width:fit-content; }
+:host([data-platform]) dialog { position:fixed; inset:auto 0 0; width:100%; max-width:none; max-height:calc(var(--phone-height, 100dvh) - var(--phone-safe-top) - 12px); margin:0; border-radius:17px 17px 0 0; padding:12px 14px calc(12px + var(--phone-safe-bottom)); }
+:host([data-platform]) dialog .heading button { width:44px; min-height:44px; flex:none; }
+:host([data-platform]) dialog .menu-list button { min-height:48px; }
+.phone-workspace-switcher .workspace-option { display:flex; align-items:center; gap:4px; }
+.phone-workspace-switcher .menu-list button { justify-content:flex-start; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+.phone-workspace-switcher button[data-action^="workspace:"] { flex:1; min-width:0; }
+.phone-workspace-switcher .workspace-children { margin:2px 0 6px 20px; padding-left:8px; border-left:1px solid var(--line); }
+.phone-workspace-switcher .workspace-children button { width:100%; }
+.phone-workspace-switcher .workspace-option button[data-action="workspace-expand"] { justify-content:center; flex:none; width:48px; }
+.phone-workspace-switcher button[aria-expanded="true"] svg { rotate:180deg; }
+.phone-workspace-switcher footer { margin-top:8px; padding-top:6px; border-top:1px solid var(--line); }
+.phone-workspace-switcher footer button { min-height:48px; }
+:host([data-platform]) #feedback { inset:75px 12px auto; width:fit-content; pointer-events:none; }
+.phone .mark { background: transparent __OMNIX_WEB_LOGO__ center / contain no-repeat; }
+.phone .mark svg { display: none; }

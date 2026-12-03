@@ -6,11 +6,16 @@
   <title>Sign in to Omnix</title>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="desktop-access">
   <main>
+    <div class="brand"><span aria-hidden="true"></span>Omnix</div>
     <h1>Finish signing in in your browser</h1>
-    <p>Choose your Google account. Omnix will open your workspace here once you’re signed in.</p>
-    <a href="cancel-browser-sign-in">Cancel sign-in</a>
+    <p>Omnix will open your workspace when you finish signing in.</p>
+    <span class="access-status" role="status">Waiting for browser</span>
+    <div class="actions">
+      <a class="primary" href="reopen-browser-sign-in">Open browser again</a>
+      <a href="cancel-browser-sign-in">Cancel</a>
+    </div>
   </main>
 </body>
 </html>

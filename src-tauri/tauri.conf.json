@@ -21,7 +21,20 @@
     ],
     "security": {
       "csp": "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
-      "capabilities": []
+      "capabilities": [
+        {
+          "identifier": "macos-titlebar",
+          "description": "Allow the Omnix title bar to move or zoom its main window.",
+          "platforms": ["macOS"],
+          "windows": ["main"],
+          "local": false,
+          "remote": { "urls": ["https://www.omni-x.co.in/*"] },
+          "permissions": [
+            "core:window:allow-start-dragging",
+            "core:window:allow-internal-toggle-maximize"
+          ]
+        }
+      ]
     }
   },
   "bundle": {

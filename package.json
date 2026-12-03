@@ -2,6 +2,7 @@
   "name": "omnix-app",
   "version": "0.1.4",
   "private": true,
+  "license": "MIT",
   "description": "Installable client for the Omnix workspace.",
   "scripts": {
     "tauri": "tauri",

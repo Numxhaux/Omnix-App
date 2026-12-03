@@ -1,52 +1,69 @@
 # Omnix App
 
-Omnix App packages the existing authenticated Omnix client in a Tauri application. It starts at [Omnix Chat](https://www.omni-x.co.in/chat). The deployed application owns sign-in, workspaces, conversations, citations, records, and integrations. An internet connection and an Omnix account are required.
+Omnix brings your workspace to macOS, Windows, Android, and iOS. Ask questions about your team's sources, inspect the evidence behind answers, and keep track of decisions, tasks, and discussions across devices.
 
-The installed app uses the deployed Omnix interface. **Continue with Google** on desktop opens a browser and returns to Omnix to establish the app session. macOS prefers Chrome when installed. Other desktop systems use the default browser. The callback listens on a temporary loopback port while sign-in is pending. Android uses Chrome Auth Tabs and requires `in.co.omnix.workspace://auth/callback` in the Supabase redirect allowlist. Both flows keep the PKCE verifier in the Omnix WebView and exchange a one-time code there. Email sign-in remains available.
+[Open Omnix on the web](https://www.omni-x.co.in/) · [Build the app](#build-from-source) · [Contribute](CONTRIBUTING.md) · [Report a security issue](SECURITY.md)
 
-The desktop **Workspace** menu opens the workspace, reloads the current page, and provides connection help. Remote pages receive no Tauri capabilities. The package contains no seed records, simulated writes, test identities, demo responses, or service credentials.
+## Screenshots
 
-## Figma interface in 0.1.1
+![Omnix desktop home with the workspace sidebar, chat composer, recent work, and items that need attention](docs/screenshots/desktop-home.png)
 
-The native app applies a monochrome presentation layer to the authenticated Omnix client. It uses the signed-in shell, workspace selector, composer, search, and history already connected to the deployed service. The presentation script runs only on the Omnix web origin and does not read credentials or call the API.
+**Desktop.** Start a conversation or pick up recent work.
 
-The [desktop board](https://www.figma.com/design/mh98WzxBUZ03CpEckUQrlV/Omnix?node-id=28-3), [phone board](https://www.figma.com/design/mh98WzxBUZ03CpEckUQrlV/Omnix?node-id=28-139), and [interaction handoff](https://www.figma.com/design/mh98WzxBUZ03CpEckUQrlV/Omnix?node-id=28-439) guided the navigation, workspace hub, and composer layout. The native view supports the currently deployed authenticated shell and the newer web shell in the Omnix source tree.
+<details>
+<summary>Desktop chat and source inspector</summary>
 
-Authenticated Chromium checks at 1366×768 and 390×844 covered opening a new conversation, editing the release-readiness starter, opening Search, opening Conversations, and reaching Workspace. The 0.1.1 macOS, Android, and Windows test packages were rebuilt. The iOS target remains unbuilt on this machine.
+![Omnix desktop chat with a workspace answer and its sources open in the right sidebar](docs/screenshots/desktop-chat.png)
 
-The dedicated search filters and desktop citation inspector from Figma remain pending. The current Search and decision destinations still use the hosted Omnix behavior.
+</details>
 
-## Build
+| Android home | Android workspace switcher |
+| :---: | :---: |
+| <img src="docs/screenshots/android-home.png" width="290" alt="Omnix Android home with the Engineering workspace selector, profile avatar, recent work, and bottom navigation"> | <img src="docs/screenshots/android-workspaces.png" width="290" alt="Omnix Android workspace switcher with Engineering expanded to show its subspaces"> |
 
-Install [Tauri’s platform prerequisites](https://v2.tauri.app/start/prerequisites/) and Node.js, then run:
+These captures show the implemented client UI with sample workspace data, rendered in a desktop browser and the Android emulator.
+
+## What you can do
+
+- **Ask and verify.** Chat about workspace sources and open the evidence behind a response.
+- **Find and follow work.** Search across records, follow discussions and mentions, and manage tasks in a list or on a board.
+- **Switch spaces on your phone.** Tap the workspace name to open the switcher and expand a parent workspace to see its subspaces. Android can resume recent work and open chat, search, or Control from launcher shortcuts.
+- **Check on a Mac from your phone.** Pair with an existing Omux host through **More → Omnix Control**. Android also has an Agent inbox for sessions that need input, finish, or report an error.
+
+## Build from source
+
+Install Node.js with npm, Rust **1.92 or newer**, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. Run these commands from the repository root.
 
 ```sh
 npm ci
 npm test
 ```
 
-| Target | Command |
+| Target | Build command |
 | --- | --- |
-| macOS app bundle | `npm run tauri -- build --bundles app -- --locked` |
-| Windows installer on Windows | `npm run tauri -- build --bundles nsis -- --locked` |
-| Android debug APK | `npm run tauri -- android init --ci`, then `npm run tauri -- android build --debug --apk` |
-| iOS build on a Mac with Xcode | `npm run tauri -- ios init --ci`, then `npm run tauri -- ios build` with the Apple development team and signing environment configured |
+| macOS debug app | `npm run tauri -- build --debug --bundles app -- --locked` |
+| Windows installer | `npm run tauri -- build --bundles nsis -- --locked` |
+| Android ARM64 debug APK | `npm run tauri -- android build --debug --apk --target aarch64` |
+| iOS | `npm run tauri -- ios build` |
 
-The macOS bundle is under `src-tauri/target/release/bundle/macos` for a release build or `src-tauri/target/debug/bundle/macos` for a debug build. Android or iOS initialization is only needed once per checkout if the native project is absent. The debug Android build is for device testing. Public distribution requires platform signing, store configuration where applicable, and platform-specific validation.
+For platform setup, output paths, install commands, and signing, see the [build guide](docs/build.md). You can build the client locally. Signing in and accessing live workspaces requires an Omnix account and an internet connection.
 
-## Local build artifacts
+## Repository guide
 
-The local `artifacts/` directory contains an ad-hoc signed Apple Silicon macOS app ZIP, an ARM64 Android debug APK, and an unsigned x64 Windows test installer. macOS launch and bundle signature checks passed. The Android package signature and ABI checked out. The Windows installer was cross-built on macOS and requires execution testing on Windows. The iOS Xcode project was generated and requires full Xcode and a simulator runtime or signing identity to build.
+| Path | Contents |
+| --- | --- |
+| [`shell/`](shell/) | Bundled sign-in handoff and offline pages |
+| [`src-tauri/src/`](src-tauri/src/) | Tauri entry point, workspace UI, and API integration |
+| [`src-tauri/gen/android/`](src-tauri/gen/android/) | Android project, launcher shortcuts, and Omnix Control |
+| [`src-tauri/gen/apple/`](src-tauri/gen/apple/) | iOS project and the local OmuxSessions Swift package |
+| [`docs/design-handoff/`](docs/design-handoff/README.md) | Design review examples and screen catalog |
+| [`scripts/`](scripts/) | Maintainer tools for managed notifications and backend migration |
 
-## Verification on December 3, 2026
+The app packages an Omnix workspace UI in a Tauri client and uses the hosted Omnix API for sign-in, chat, and collaboration. Supabase remains authoritative for accounts and workspace records. Firebase supports Android notifications and optional Firestore storage for selected Inbox data. See the [backend guide](docs/backend.md) for the service boundaries and maintainer procedures.
 
-- Three native-shell navigation tests passed.
-- Deployed desktop and mobile browser tests passed with a disposable authenticated account. Live API checks covered creating and reading a decision, linking a task, workspace search, and inbox reads. Test workspace records and the account were removed.
-- The live AI stream returned `AI response is unavailable.` after returning sources. The deployed readiness endpoint also returned HTTP 503. Successful generation, Stop/Retry against a working stream, and AI-generated citation navigation remain unverified.
-- Public test registration returned a confirmation-email error. The authenticated test account was provisioned separately, and password sign-in succeeded.
+## Project policies
 
-## Verify
-
-- Start the installed app with a fresh profile and confirm it advances to Omnix sign-in. Use an authorized test account for a complete sign-in and workspace check.
-- Review conversation send, stop, retry and citation navigation with real records. Verify search and inbox against the selected workspace, then switch workspaces and repeat.
-- Check the packaged app on its target device, including window or safe-area behavior, keyboard navigation, file selection, clipboard, and session recovery.
+- [Contributing](CONTRIBUTING.md) describes how to report bugs, submit changes, and verify builds.
+- [Code of Conduct](CODE_OF_CONDUCT.md) sets expectations for participation.
+- [Security Policy](SECURITY.md) explains how to report vulnerabilities privately.
+- [MIT License](LICENSE) covers Omnix App project code. Bundled assets and dependencies carry their own [third-party notices](THIRD_PARTY_NOTICES.md).

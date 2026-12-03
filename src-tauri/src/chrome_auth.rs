@@ -2,8 +2,8 @@ use tauri::Url;
 
 const AUTHORIZE_URL: &str = "https://qsaaipuaxcreiljnwcgs.supabase.co/auth/v1/authorize";
 const WEB_CALLBACK: &str = "https://www.omni-x.co.in/auth/callback";
-#[cfg(any(target_os = "android", test))]
-pub(crate) const ANDROID_CALLBACK: &str = "in.co.omnix.workspace://auth/callback";
+#[cfg(any(mobile, test))]
+pub(crate) const MOBILE_CALLBACK: &str = "in.co.omnix.workspace://auth/callback";
 
 fn same_endpoint(candidate: &Url, endpoint: &str) -> bool {
     let mut url = candidate.clone();
@@ -91,14 +91,14 @@ mod tests {
     #[test]
     fn browser_uses_existing_pkce_challenge_and_fixed_app_callback() {
         let url = google_request();
-        let request = browser_request(&google_challenge(&url).unwrap(), ANDROID_CALLBACK);
+        let request = browser_request(&google_challenge(&url).unwrap(), MOBILE_CALLBACK);
         assert_eq!(
             one_parameter(&request, "code_challenge"),
             one_parameter(&url, "code_challenge")
         );
         assert_eq!(
             one_parameter(&request, "redirect_to").as_deref(),
-            Some(ANDROID_CALLBACK)
+            Some(MOBILE_CALLBACK)
         );
     }
 
@@ -119,8 +119,8 @@ mod tests {
     #[test]
     fn only_a_single_authorization_code_returns_to_omnix() {
         let callback = web_callback(
-            &format!("{ANDROID_CALLBACK}?code=some-code"),
-            ANDROID_CALLBACK,
+            &format!("{MOBILE_CALLBACK}?code=some-code"),
+            MOBILE_CALLBACK,
         )
         .unwrap();
         assert_eq!(
@@ -128,13 +128,13 @@ mod tests {
             format!("{WEB_CALLBACK}?code=some-code&next=%2Fchat")
         );
         for invalid in [
-            format!("{ANDROID_CALLBACK}/other?code=some-code"),
-            format!("{ANDROID_CALLBACK}?code=a&code=b"),
-            format!("{ANDROID_CALLBACK}?code=a#access_token=b"),
-            format!("{ANDROID_CALLBACK}?code=a&refresh_token=b"),
-            format!("{ANDROID_CALLBACK}?error=access_denied"),
+            format!("{MOBILE_CALLBACK}/other?code=some-code"),
+            format!("{MOBILE_CALLBACK}?code=a&code=b"),
+            format!("{MOBILE_CALLBACK}?code=a#access_token=b"),
+            format!("{MOBILE_CALLBACK}?code=a&refresh_token=b"),
+            format!("{MOBILE_CALLBACK}?error=access_denied"),
         ] {
-            assert!(web_callback(&invalid, ANDROID_CALLBACK).is_none());
+            assert!(web_callback(&invalid, MOBILE_CALLBACK).is_none());
         }
     }
 }

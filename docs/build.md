@@ -1,0 +1,60 @@
+# Build and run Omnix App
+
+Install Node.js with npm, Rust 1.92 or newer, and the native dependencies for your target in the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Run the commands below from the repository root unless noted otherwise.
+
+```sh
+npm ci
+npm test
+```
+
+The Rust tests use local loopback for desktop sign-in checks. To iterate on the desktop client without packaging it, run `npm run tauri -- dev`. The client opens the hosted Omnix workspace. Use an authorized test account when exercising workspace changes.
+
+## macOS
+
+Install the Xcode Command Line Tools for desktop development or full Xcode if you are also building for iOS.
+
+```sh
+npm run tauri -- build --debug --bundles app -- --locked
+open src-tauri/target/debug/bundle/macos/Omnix.app
+```
+
+## Windows
+
+Build on Windows with the Microsoft C++ Build Tools and WebView2 installed.
+
+```powershell
+npm run tauri -- build --bundles nsis -- --locked
+```
+
+The installer is under `src-tauri/target/release/bundle/nsis/` with the default Cargo target directory.
+
+## Android
+
+Use Android Studio or the Android command-line tools, a supported JDK, and the Android SDK and NDK. Install the SDK platform declared by `compileSdk` in the [Gradle configuration](../src-tauri/gen/android/app/build.gradle.kts). The app runs on Android 8.0 (API 26) and later. Set `ANDROID_HOME` and `NDK_HOME` as described in the [Android prerequisites](https://v2.tauri.app/start/prerequisites/#android).
+
+```sh
+rustup target add aarch64-linux-android
+npm run tauri -- android build --debug --apk --target aarch64
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+```
+
+The debug build uses `in.co.omnix.workspace.debug`. If more than one device is connected, use `adb -s SERIAL install -r` with the APK path above. For an emulator with a different CPU architecture, choose the matching Tauri Android target.
+
+Firebase Messaging setup is optional for compiling the client. Use the [backend guide](backend.md#android-notifications) when testing Firebase-backed notifications.
+
+## iOS
+
+Use macOS with full Xcode and its iOS SDK. Open the [checked-in Xcode project](../src-tauri/gen/apple/omnix.xcodeproj/project.pbxproj) to configure the development team and signing for a device build. The deployment target is iOS 17.
+
+```sh
+rustup target add aarch64-apple-ios
+npm run tauri -- ios build
+```
+
+Regenerate the Xcode project with `xcodegen generate --spec src-tauri/gen/apple/project.yml` when you change its specification. The local OmuxSessions package is included in the repository.
+
+## Sign-in and distribution
+
+The app follows Omnix's hosted sign-in flow. Desktop Google sign-in uses the system browser and a temporary loopback callback. Android uses Chrome Auth Tabs, and iOS uses Authentication Services. Both mobile Google flows require the existing Supabase redirect allowlist entry `in.co.omnix.workspace://auth/callback`.
+
+Follow the target platform's signing and distribution requirements before distributing a production build. The commands above cover source builds and local testing.

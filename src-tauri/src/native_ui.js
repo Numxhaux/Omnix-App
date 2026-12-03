@@ -1,4 +1,4 @@
-function installOmnixNativeUI(css) {
+function installOmnixNativeUI(css, settings, evidence, createApi, createSearch, createTasks, phone, createDesktop) {
   'use strict';
   if (window.location.origin !== 'https://www.omni-x.co.in' || window !== window.top) return;
 
@@ -17,15 +17,16 @@ function installOmnixNativeUI(css) {
     search: 'input[aria-label="Search Omnix commands and workspace results"], input[placeholder^="Type a task, decision"]',
   };
   const workspaceLinks = [
-    ['Decisions', '/decisions'], ['Tasks', '/tasks'], ['Initiatives', '/initiatives'],
-    ['Sources', '/sources'], ['Team', '/team'], ['GitHub issues', '/github'],
+    ['Discussions', '/conversations'], ['Decisions', '/decisions'], ['Tasks', '/tasks'],
+    ['Initiatives', '/initiatives'], ['Sources', '/sources'], ['Integrations', '/integrations'],
+    ['Team', '/team'], ['Analytics', '/analytics'],
   ];
-  const pageNames = {
-    '/chat': 'New conversation', '/history': 'Conversations', '/workspace': 'Workspace',
-    '/decisions': 'Decisions', '/tasks': 'Tasks', '/initiatives': 'Initiatives',
-    '/sources': 'Sources', '/files': 'Sources', '/team': 'Team', '/github': 'GitHub issues',
-    '/notifications': 'Inbox', '/mentions': 'Inbox', '/settings': 'Settings',
-  };
+  const pageNames = Object.fromEntries(workspaceLinks.map(([label, href]) => [href, label]));
+  Object.assign(pageNames, {
+    '/dashboard': 'Home', '/chat': 'New conversation', '/history': 'Conversations',
+    '/workspace': 'Workspaces', '/files': 'Sources', '/github': 'GitHub issues',
+    '/notifications': 'Inbox', '/mentions': 'Inbox',
+  });
 
   function element(tag, className, text) {
     const node = doc.createElement(tag);
@@ -81,19 +82,26 @@ function installOmnixNativeUI(css) {
     return node;
   }
 
+  function workspaceTrigger() {
+    return [...doc.querySelectorAll(selectors.workspace)].find(node => !node.closest('[data-omnix-native]'));
+  }
+
   function workspaceName() {
-    const trigger = doc.querySelector(selectors.workspace);
-    return trigger?.getAttribute('aria-label')?.split('Current workspace: ')[1] || 'Choose a workspace';
+    return workspaceTrigger()?.getAttribute('aria-label')?.split('Current workspace: ')[1] || 'Choose a workspace';
   }
 
   function requestWorkspace() {
-    doc.querySelector(selectors.workspace)?.click();
+    workspaceTrigger()?.click();
   }
 
   function requestSearch(query = '') {
-    pendingSearch = query;
-    window.dispatchEvent(new Event('omnix:open-command-palette'));
-    queue();
+    if (!api.context()?.workspace) {
+      pendingSearch = query;
+      window.dispatchEvent(new Event('omnix:open-command-palette'));
+      queue();
+      return;
+    }
+    nativeSearch.open(query);
   }
 
   function writeInput(input, value) {
@@ -120,10 +128,12 @@ function installOmnixNativeUI(css) {
       const nav = element('nav', 'on-nav');
       nav.setAttribute('aria-label', 'Omnix App navigation');
       const search = button('Search', () => requestSearch());
-      nav.append(link('New conversation', '/chat', 'on-primary'), search, link('Conversations', '/history'),
-        link('Workspace', '/workspace'), link('Inbox', '/notifications'));
+      const work = element('div', 'on-nav-group');
+      work.append(element('h2', '', 'Workspace'), ...workspaceLinks.map(([label, href]) => link(label, href)));
+      nav.append(link('New chat', '/chat', 'on-primary'), link('Home', '/dashboard'), search,
+        link('Inbox', '/notifications'), link('Conversations', '/history'), work);
       rail.append(element('strong', 'on-wordmark', 'Omnix'),
-        button('', requestWorkspace, 'on-workspace'), nav, link('Settings', '/settings', 'on-rail-settings'));
+        button('', requestWorkspace, 'on-workspace'), nav, link('Workspaces', '/workspace'), link('Settings', '/settings', 'on-rail-settings'));
       sidebar.prepend(rail);
     }
     text(rail.querySelector('.on-workspace'), workspaceName());
@@ -141,37 +151,165 @@ function installOmnixNativeUI(css) {
     if (navigationCount > 0 || lastOrigin === window.location.origin) {
       window.history.back();
     } else {
-      window.location.assign(current === '/history' ? '/chat' : '/history');
+      const detail = new URLSearchParams(window.location.search).has('id');
+      window.location.assign(current === '/chat' ? '/history' : detail ? current : '/dashboard');
     }
   }
 
   function addTopBar(container, page, title, scope) {
-    let bar = container.querySelector('.on-top');
+    let bar = container.querySelector(':scope > .on-top');
     if (!bar) {
       bar = element('div', 'on-top');
       bar.dataset.omnixNative = '';
-      const menu = iconControl(link('', '/history'), 'Conversations', ['M5 9h14', 'M5 15h10']);
+      const menu = iconControl(button('', requestWorkspace), 'Switch workspace', ['M6 8h12l-3-3', 'M18 16H6l3 3']);
+      menu.dataset.workspaceMenu = '';
       const back = iconControl(button('', backInApp), 'Back', ['M14 6l-6 6 6 6', 'M8 12h12']);
       back.dataset.back = '';
-      bar.append(menu, back, element('span', 'on-top-scope'), element('strong', 'on-top-title'),
+      bar.append(back, menu, element('span', 'on-top-scope'), element('strong', 'on-top-title'),
         iconControl(link('', '/chat'), 'New conversation', ['M12 5v14', 'M5 12h14']));
       container.prepend(bar);
     }
     bar.dataset.page = page;
+    bar.toggleAttribute('data-top-level', ['/dashboard', '/notifications'].includes(window.location.pathname));
     text(bar.querySelector('.on-top-title'), title);
     text(bar.querySelector('.on-top-scope'), scope);
+    return bar;
   }
 
-  function addIntro(stage) {
+  function workspaceSetup() {
+    if (!phone || !api.context()) return null;
+    const main = doc.querySelector('body > main');
+    const title = main?.querySelector('h1')?.textContent.trim();
+    return title === 'Set up Omnix' || title === 'Your workspace is ready' ? main : null;
+  }
+
+  function explainWorkspaceSetup(destination) {
+    if (!setup) return false;
+    const retry = [...setup.querySelectorAll('button')].find(node => node.textContent.trim() === 'Retry');
+    let notice = setup.querySelector('.on-setup-navigation-status');
+    if (!notice) {
+      notice = element('p', 'on-setup-navigation-status');
+      notice.setAttribute('role', 'status');
+      (retry || setup.querySelector('h1')).after(notice);
+    }
+    notice.textContent = retry
+      ? 'Retry loading your workspace to open ' + destination + '.'
+      : 'Finish workspace setup to open ' + destination + '.';
+    notice.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+
+  function addPhoneNavigation(host, path) {
+    let nav = phoneNavigation;
+    if (!nav) {
+      nav = element('nav', 'on-phone-tabs');
+      phoneNavigation = nav;
+      nav.dataset.omnixNative = '';
+      nav.setAttribute('aria-label', 'Main destinations');
+      const more = doc.createElement('dialog');
+      more.className = 'on-phone-more';
+      more.setAttribute('aria-labelledby', 'on-more-title');
+      more.dataset.omnixNative = '';
+      const heading = element('h2', '', 'More');
+      heading.id = 'on-more-title';
+      function closeMore() {
+        more.close();
+        if (moreHistory && moreHistory === window.history.state?.onMore) window.history.back();
+      }
+      const close = button('Done', closeMore);
+      const header = element('header');
+      header.append(heading, close);
+      const items = element('div', 'on-more-items');
+      const phoneLink = (label, href) => {
+        const anchor = element('a', '', label);
+        anchor.href = href;
+        return anchor;
+      };
+      items.append(phoneLink('Conversations', '/history'), ...workspaceLinks.map(([label, href]) => phoneLink(label, href)),
+        phoneLink('Workspaces', '/workspace'), phoneLink('Settings', '/settings'));
+      if (phone) {
+        items.append(phoneLink(phone.label, phone.url));
+      }
+      items.addEventListener('click', event => {
+        const target = event.target.closest('a');
+        if (!target || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (target.getAttribute('href') === phone?.url) {
+          window.location.assign(target.href);
+          return;
+        }
+        if (setup) {
+          closeMore();
+          explainWorkspaceSetup(target.textContent);
+          return;
+        }
+        if (target.pathname === window.location.pathname && target.search === window.location.search) {
+          closeMore();
+          return;
+        }
+        more.close();
+        window.location.assign(target.href);
+      });
+      more.append(header, items);
+      more.addEventListener('cancel', event => {
+        event.preventDefault();
+        closeMore();
+      });
+      nav.append(
+        phoneTab(link('', '/dashboard'), 'Home', ['M3 10l9-7 9 7', 'M5 9v11h14V9', 'M10 20v-6h4v6']),
+        phoneTab(button('', () => {
+          if (!explainWorkspaceSetup('Search')) requestSearch();
+        }), 'Search', ['M16 16l4 4', 'M18 11a7 7 0 1 1-14 0 7 7 0 1 1 14 0']),
+        phoneTab(link('', '/notifications'), 'Inbox', ['M3 5h18v14H3z', 'M3 13h5l2 3h4l2-3h5']),
+        phoneTab(button('', () => {
+          moreHistory = Date.now();
+          window.history.pushState({ ...window.history.state, onMore: moreHistory }, '');
+          more.showModal();
+        }), 'More', ['M4 6h16', 'M4 12h16', 'M4 18h16']),
+      );
+      nav.addEventListener('click', event => {
+        const target = event.target.closest('a');
+        if (target && explainWorkspaceSetup(target.getAttribute('aria-label'))) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }, true);
+      host.append(nav);
+      doc.body.append(more);
+      if (mobile.matches && window.history.state?.onMore) {
+        moreHistory = window.history.state.onMore;
+        more.showModal();
+      }
+    }
+    if (nav.parentElement !== host) host.append(nav);
+    const active = path === '/dashboard' || path === '/chat' ? 'Home' :
+      ['/notifications', '/mentions'].includes(path) ? 'Inbox' : 'More';
+    for (const control of nav.children) {
+      if (control.textContent === active) control.setAttribute('aria-current', 'page');
+      else control.removeAttribute('aria-current');
+    }
+  }
+
+  function phoneTab(control, label, lines) {
+    iconControl(control, label, lines);
+    control.append(element('span', '', label));
+    return control;
+  }
+
+  function addIntro(stage, composer, name) {
     let intro = stage.querySelector('.on-intro');
-    if (intro) return;
+    const description = desktop ? 'Ask a question about ' + name + ' or attach a file to add context.' : 'Ask Omnix about this workspace.';
+    if (intro) {
+      text(intro.querySelector('p'), description);
+      return;
+    }
     intro = element('section', 'on-intro');
     intro.dataset.omnixNative = '';
-    const starters = element('div', 'on-starters');
-    starters.append(button('Review release readiness', draftReleaseReview),
+    const starters = desktop && composer ? desktop.starters(composer) : element('div', 'on-starters');
+    if (!starters.childElementCount) starters.append(button('Review release readiness', draftReleaseReview),
       button('Find a decision', () => requestSearch('decision')));
     intro.append(element('h1', '', 'What are you working on?'),
-      element('p', '', 'Ask Omnix about this workspace.'), starters);
+      element('p', '', description), starters);
     stage.prepend(intro);
   }
 
@@ -212,14 +350,15 @@ function installOmnixNativeUI(css) {
     const buttons = [...(recentGroup?.querySelectorAll('button') || [])].filter(item => titleFor(item));
     const titles = buttons.slice(0, 5).map(titleFor);
     let recent = rail.querySelector('.on-recent');
-    if (recent?.dataset.titles === titles.join('\n')) return;
+    if (recent?.dataset.titles === titles.join('\n') && recent.source === sidebar) return;
     if (recent) recent.remove();
     if (!titles.length) return;
     recent = element('section', 'on-recent');
+    recent.source = sidebar;
     recent.dataset.titles = titles.join('\n');
-    recent.append(element('h2', '', 'Recent conversations'));
+    recent.append(element('h2', '', desktop ? 'Recent chats' : 'Recent conversations'));
     for (const title of titles) {
-      recent.append(button(title, () => buttons.find(item => titleFor(item) === title)?.click()));
+      recent.append(button(title, () => [...sidebar.querySelectorAll('button')].find(item => titleFor(item) === title)?.click()));
     }
     rail.lastElementChild.before(recent);
   }
@@ -253,11 +392,24 @@ function installOmnixNativeUI(css) {
     main.prepend(hub);
   }
 
+  const api = createApi();
+  const desktop = createDesktop?.({ doc, element, button, link, iconControl, workspaceTrigger, workspaceName, workspaceLinks, requestSearch, api, writeInput });
+  const syncTasks = createTasks({ doc, element, button, link, api, desktop: !!desktop });
+  const nativeSearch = createSearch({ doc, element, button, link, api, workspaceName, desktop: !!desktop });
+  const syncEvidence = evidence({ doc, element, button, mobile, desktop: !!desktop });
+  const syncSettings = settings({ doc, element, button, link, workspaceName, api });
+  let setup;
+  let phoneNavigation;
+  let moreHistory;
   let scheduled = false;
   let pendingSearch = '';
   let lastLocation = window.location.href;
   let navigationCount = 0;
   window.addEventListener('popstate', () => {
+    const more = doc.querySelector('.on-phone-more');
+    if (more && mobile.matches && window.history.state?.onMore === moreHistory && moreHistory) {
+      if (!more.open) more.showModal();
+    } else if (more?.open) more.close();
     lastLocation = window.location.href;
     navigationCount = Math.max(0, navigationCount - 1);
     queue();
@@ -265,11 +417,38 @@ function installOmnixNativeUI(css) {
   function sync() {
     scheduled = false;
     if (lastLocation !== window.location.href) {
+      if (doc.querySelector('.on-phone-more[open]')) doc.querySelector('.on-phone-more').close();
       navigationCount += 1;
       lastLocation = window.location.href;
     }
     const shell = doc.querySelector(selectors.shell);
-    if (!shell) return;
+    const path = window.location.pathname;
+    const nextSetup = shell ? null : workspaceSetup();
+    if (setup !== nextSetup) {
+      setup?.removeAttribute('data-on-workspace-setup');
+      setup = nextSetup;
+      setup?.setAttribute('data-on-workspace-setup', '');
+    }
+    nativeSearch.sync(shell);
+    if (!shell) {
+      if (desktop) {
+        doc.documentElement.removeAttribute('data-omnix-app');
+        desktop.syncAuth();
+      }
+      syncTasks(null, '');
+      syncSettings(null, '');
+      if (setup && mobile.matches) {
+        doc.documentElement.dataset.omnixApp = 'true';
+        addPhoneNavigation(doc.body, path);
+      } else {
+        const more = doc.querySelector('.on-phone-more');
+        if (more?.open) more.close();
+        more?.remove();
+        phoneNavigation?.remove();
+        phoneNavigation = undefined;
+      }
+      return;
+    }
     if (pendingSearch) {
       const input = doc.querySelector(selectors.search);
       if (input?.getClientRects().length) {
@@ -282,37 +461,51 @@ function installOmnixNativeUI(css) {
     root.dataset.omnixApp = 'true';
     const viewport = window.visualViewport;
     const keyboard = mobile.matches && viewport?.scale === 1 &&
-      window.innerHeight - viewport.height > 120 && doc.activeElement instanceof HTMLTextAreaElement;
+      window.innerHeight - viewport.height > 120 &&
+      doc.activeElement?.matches('textarea, input:not([type=checkbox]):not([type=radio]), [contenteditable=true]');
     shell.toggleAttribute('data-on-keyboard', keyboard);
     if (keyboard) shell.style.setProperty('--on-keyboard-height', viewport.height + 'px');
     else shell.style.removeProperty('--on-keyboard-height');
-    const path = window.location.pathname;
     const main = shell.querySelector('#main-content');
+    syncSettings(main, path);
+    syncTasks(main, path);
     const legacy = shell.classList.contains('omnix-app-bg');
+    // The legacy shell is a block. Its full-height content column owns the mobile layout.
+    addPhoneNavigation(legacy && main?.parentElement ? main.parentElement : shell, path);
     shell.toggleAttribute('data-on-legacy', legacy);
     const chat = shell.querySelector(selectors.chat);
+    syncEvidence(chat);
     const isThread = path === '/chat' && new URLSearchParams(window.location.search).has('conversation');
     const page = path === '/chat' ? (isThread ? 'thread' : 'new') : path === '/history' ? 'conversations' : 'record';
     shell.dataset.onPage = page;
     // The existing app owns the world state. Presentation follows its controls and page.
     const name = workspaceName();
     const fullTitle = isThread ? chat?.querySelector(selectors.threadTitle)?.textContent?.trim() : undefined;
-    addTopBar(legacy && main?.parentElement ? main.parentElement : shell, page, fullTitle || (page === 'thread' ? 'Conversation' : page === 'new' && mobile.matches ? name : pageNames[path] || 'Settings'), name);
+    const searching = desktop && nativeSearch.isOpen();
+    const title = searching ? 'Search' : fullTitle || (page === 'thread' ? 'Conversation' : page === 'new' && mobile.matches ? name : path === '/chat' && desktop ? 'New chat' : pageNames[path] || (path.startsWith('/settings') ? 'Settings' : ''));
+    const bar = addTopBar((legacy || desktop) && main?.parentElement ? main.parentElement : shell, page, title, name);
+    desktop?.syncTop(shell, bar, path, searching);
     const sidebar = shell.querySelector(selectors.sidebar);
-    if (sidebar) addRail(sidebar);
+    if (sidebar) {
+      if (desktop) desktop.syncRail(sidebar, path, searching);
+      else addRail(sidebar);
+    }
     const composer = path === '/chat' ? main?.querySelector(selectors.composer) : null;
     const old = legacy && composer ? legacyChat(composer, page) : {};
     const stage = chat?.querySelector(selectors.stage) || old.stage;
     const idle = old.idle ?? (!!stage?.querySelector(selectors.intro) && !chat.querySelector('[aria-label="Stop generating"]'));
     if (stage) stage.toggleAttribute('data-on-idle', idle);
-    if (stage && idle) addIntro(stage);
-    if (composer && idle && composer.placeholder !== 'Ask about this workspace…') composer.placeholder = 'Ask about this workspace…';
-    if (old.sidebar) renderRecents(sidebar?.querySelector('.on-rail'), old.sidebar);
+    if (stage && idle) addIntro(stage, composer, name);
+    const placeholder = desktop ? 'Ask about ' + name + '…' : 'Ask about this workspace…';
+    if (composer && idle && composer.placeholder !== placeholder) composer.placeholder = placeholder;
+    if (desktop && idle) desktop.syncComposer(composer);
+    if (desktop && path === '/dashboard') desktop.syncHome(main);
+    if (old.sidebar && !desktop) renderRecents(sidebar?.querySelector('.on-rail'), old.sidebar);
     const history = path === '/history' ? shell.querySelector(selectors.history) || main?.querySelector('section:has(h1)') : null;
     if (history) history.setAttribute('data-on-history', '');
     addHistoryControls(history);
     text(history?.querySelector('.on-workspace'), name);
-    if (path === '/workspace') {
+    if (path === '/workspace' && !desktop) {
       addWorkspaceHub(main);
       text(main?.querySelector('.on-hub h1'), name);
     } else {
@@ -328,12 +521,19 @@ function installOmnixNativeUI(css) {
   }
 
   function start() {
+    if (doc.getElementById('omnix-app-native-ui')) return;
+    if (desktop) doc.documentElement.dataset.onDesktop = '';
     const style = element('style');
     style.id = 'omnix-app-native-ui';
     style.textContent = css;
     doc.head.append(style);
-    new MutationObserver(queue).observe(doc.body, { childList: true, subtree: true, characterData: true });
+    new MutationObserver(queue).observe(doc.body, {
+      childList: true, subtree: true, characterData: true,
+      ...(desktop ? { attributes: true, attributeFilter: ['disabled'] } : {}),
+    });
     mobile.addEventListener('change', queue);
+    doc.addEventListener('omnix:native-search-changed', queue);
+    if (desktop) matchMedia('(max-width: 1050px)').addEventListener('change', queue);
     window.visualViewport?.addEventListener('resize', queue);
     doc.addEventListener('focusin', queue);
     doc.addEventListener('focusout', queue);

@@ -1,0 +1,29 @@
+import Foundation
+
+public struct TerminalSessionInfo: Codable, Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public let workspaceID: UUID
+    public var title: String
+    public var directory: String
+    public var columns: Int
+    public var rows: Int
+    public var isRunning: Bool
+    public var activity: String?
+
+    public init(id: UUID, workspaceID: UUID, title: String, directory: String,
+                columns: Int, rows: Int, isRunning: Bool) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.title = title
+        self.directory = directory
+        self.columns = columns
+        self.rows = rows
+        self.isRunning = isRunning
+    }
+}
+
+public struct TerminalSnapshot: Codable, Sendable {
+    public let session: TerminalSessionInfo
+    public let sequence: UInt64
+    public let lines: [String]
+}

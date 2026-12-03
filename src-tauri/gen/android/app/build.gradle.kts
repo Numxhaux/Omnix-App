@@ -14,13 +14,25 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val hasFirebaseConfig = file("google-services.json").isFile
+if (hasFirebaseConfig) apply(plugin = "com.google.gms.google-services")
+
 android {
     compileSdk = 37
     namespace = "in.co.omnix.workspace"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "in.co.omnix.workspace"
-        minSdk = 24
+        if (!hasFirebaseConfig) {
+            mapOf("app_id" to "google_app_id", "project_id" to "project_id",
+                  "sender_id" to "gcm_defaultSenderId", "api_key" to "google_api_key").forEach { (field, resource) ->
+                val key = "omux.firebase." + field
+                val value = providers.gradleProperty(key).orElse("").get()
+                require(value.matches(Regex("[a-zA-Z0-9:_-]*"))) { "Invalid value for " + key }
+                resValue("string", resource, value)
+            }
+        }
+        minSdk = 26
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
@@ -51,17 +63,21 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    packaging {
+        resources.excludes += setOf("META-INF/versions/**", "META-INF/INDEX.LIST", "META-INF/LICENSE.md")
     }
     buildFeatures {
         buildConfig = true
+        resValues = true
     }
 }
 
 kotlin {
     compilerOptions {
-        jvmTarget = JvmTarget.JVM_1_8
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 
@@ -70,10 +86,13 @@ rust {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-messaging:25.0.1")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.browser:browser:1.9.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("org.bouncycastle:bctls-jdk18on:1.87")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     testImplementation("junit:junit:4.13.2")
