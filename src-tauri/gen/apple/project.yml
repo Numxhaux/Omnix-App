@@ -2,7 +2,10 @@ name: omnix
 options:
   bundleIdPrefix: in.co.omnix.workspace
   deploymentTarget:
-    iOS: 15.0
+    iOS: 17.0
+packages:
+  OmuxSessions:
+    path: OmuxSessions
 fileGroups: [../../src]
 configs:
   debug: debug
@@ -45,6 +48,8 @@ targets:
       path: omnix_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        NSCameraUsageDescription: Scan a pairing code from Mobile Access on your Mac.
+        NSLocalNetworkUsageDescription: Connect to the Omux sessions you choose on your Mac.
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
@@ -66,6 +71,7 @@ targets:
         RUST_LOG: info
     settings:
       base:
+        SWIFT_VERSION: "5.0"
         ENABLE_BITCODE: false
         ARCHS: [arm64]
         VALID_ARCHS: arm64
@@ -75,6 +81,8 @@ targets:
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
       groups: [app]
     dependencies:
+      - package: OmuxSessions
+      - sdk: AuthenticationServices.framework
       - framework: libapp.a
         embed: false
       - sdk: CoreGraphics.framework
