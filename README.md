@@ -6,6 +6,16 @@ The installed app uses the deployed Omnix interface. Email and password sign-in 
 
 The desktop **Workspace** menu opens the workspace, reloads the current page, and provides connection help. Remote pages receive no Tauri capabilities. The package contains no seed records, simulated writes, test identities, demo responses, or service credentials.
 
+## Figma interface in 0.1.1
+
+The native app applies a monochrome presentation layer to the authenticated Omnix client. It uses the signed-in shell, workspace selector, composer, search, and history already connected to the deployed service. The presentation script runs only on the Omnix web origin and does not read credentials or call the API.
+
+The [desktop board](https://www.figma.com/design/mh98WzxBUZ03CpEckUQrlV/Omnix?node-id=28-3), [phone board](https://www.figma.com/design/mh98WzxBUZ03CpEckUQrlV/Omnix?node-id=28-139), and [interaction handoff](https://www.figma.com/design/mh98WzxBUZ03CpEckUQrlV/Omnix?node-id=28-439) guided the navigation, workspace hub, and composer layout. The native view supports the currently deployed authenticated shell and the newer web shell in the Omnix source tree.
+
+Authenticated Chromium checks at 1366×768 and 390×844 covered opening a new conversation, editing the release-readiness starter, opening Search, opening Conversations, and reaching Workspace. The 0.1.1 macOS, Android, and Windows test packages were rebuilt. The iOS target remains unbuilt on this machine.
+
+The dedicated search filters and desktop citation inspector from Figma remain pending. The current Search and decision destinations still use the hosted Omnix behavior.
+
 ## Build
 
 Install [Tauri’s platform prerequisites](https://v2.tauri.app/start/prerequisites/) and Node.js, then run:

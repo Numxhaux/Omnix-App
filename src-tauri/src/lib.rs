@@ -1,5 +1,12 @@
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
+fn native_ui_script() -> String {
+    let installer = include_str!("native_ui.js");
+    let css = include_str!("native_ui.css");
+    let css = serde_json::to_string(css).expect("serialize bundled native stylesheet");
+    format!("({installer})({css});")
+}
+
 const APP_URL: &str = "https://www.omni-x.co.in/chat";
 
 fn can_open_web_page(url: &Url) -> bool {
@@ -49,8 +56,9 @@ pub fn run() {
                 .clone();
             config.url = WebviewUrl::External(APP_URL.parse()?);
             let handle = app.handle().clone();
-            let builder =
-                WebviewWindowBuilder::from_config(app, &config)?.on_navigation(move |url| {
+            let builder = WebviewWindowBuilder::from_config(app, &config)?
+                .initialization_script(native_ui_script())
+                .on_navigation(move |url| {
                     if requires_system_browser(url) {
                         let handle = handle.clone();
                         let _ = handle.clone().run_on_main_thread(move || {
