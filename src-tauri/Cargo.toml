@@ -2,6 +2,7 @@
 name = "omnix"
 version = "0.1.4"
 description = "Installable client for the Omnix workspace"
+license = "MIT"
 edition = "2024"
 rust-version = "1.92"
 
