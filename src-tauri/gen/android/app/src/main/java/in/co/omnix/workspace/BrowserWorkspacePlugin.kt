@@ -2,6 +2,8 @@ package `in`.co.omnix.workspace
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import app.omux.android.ControlActivity
 import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.Keep
@@ -14,6 +16,16 @@ import app.tauri.plugin.Plugin
 @Keep
 @TauriPlugin
 class BrowserWorkspacePlugin(private val activity: Activity) : Plugin(activity) {
+    private var openingControl = false
+
+    @Keep
+    @Command
+    fun showOfflineWorkspace(invoke: Invoke) {
+        activity.runOnUiThread {
+            (activity as MainActivity).showOfflineWorkspace()
+            invoke.resolve()
+        }
+    }
     @Keep
     @Command
     fun signIn(invoke: Invoke) {
@@ -26,6 +38,45 @@ class BrowserWorkspacePlugin(private val activity: Activity) : Plugin(activity) 
             return
         }
         main.runOnUiThread { main.signInWithChrome(url, callbackScheme, invoke) }
+    }
+
+    @Keep
+    @Command
+    fun openControl(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val script = args.getString("identityScript")
+        val showInbox = args.optBoolean("showInbox")
+        activity.runOnUiThread {
+            if (openingControl) {
+                invoke.resolve()
+                return@runOnUiThread
+            }
+            openingControl = true
+            (activity as MainActivity).currentControlIdentity(script) { identity ->
+                openingControl = false
+                if (activity.isFinishing || activity.isDestroyed) {
+                    invoke.reject("The workspace closed.")
+                } else {
+                    ControlActivity.open(activity, identity, showInbox)
+                    invoke.resolve()
+                }
+            }
+        }
+    }
+
+    @Keep
+    @Command
+    fun openWebsite(invoke: Invoke) {
+        val url = Uri.parse(invoke.getArgs().getString("url"))
+        activity.runOnUiThread {
+            try {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, url))
+                invoke.resolve()
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(activity, "No browser is available.", Toast.LENGTH_LONG).show()
+                invoke.reject("No browser is available.")
+            }
+        }
     }
 
     @Keep
