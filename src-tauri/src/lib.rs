@@ -4,13 +4,24 @@ fn native_ui_script() -> String {
     let installer = include_str!("native_ui.js");
     let css = include_str!("native_ui.css");
     let css = serde_json::to_string(css).expect("serialize bundled native stylesheet");
-    format!("({installer})({css});")
+    let browser_action = if cfg!(target_os = "android") {
+        Some(BROWSER_ACTION)
+    } else {
+        None
+    };
+    let browser_action = serde_json::to_string(&browser_action).expect("serialize browser action");
+    format!("({installer})({css}, {browser_action});")
 }
 
 const APP_URL: &str = "https://www.omni-x.co.in/chat";
+const BROWSER_ACTION: &str = "https://www.omni-x.co.in/.well-known/omnix-open-browser";
+
+fn is_browser_action(url: &Url) -> bool {
+    url.as_str() == BROWSER_ACTION
+}
 
 fn can_open_web_page(url: &Url) -> bool {
-    url.scheme() == "https" && !requires_system_browser(url)
+    url.scheme() == "https" && !requires_system_browser(url) && !is_browser_action(url)
 }
 
 fn can_navigate(url: &Url) -> bool {
@@ -38,14 +49,49 @@ fn bundled_page(path: &str) -> Url {
 
 fn show_sign_in_help<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("main") {
-        window.navigate(bundled_page("sign-in.html"))?;
+        let page = if cfg!(target_os = "android") {
+            "browser-sign-in.html"
+        } else {
+            "sign-in.html"
+        };
+        window.navigate(bundled_page(page))?;
     }
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+struct BrowserWorkspace<R: tauri::Runtime>(tauri::plugin::PluginHandle<R>);
+
+#[cfg(target_os = "android")]
+fn open_browser_workspace(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let browser = app.state::<BrowserWorkspace<tauri::Wry>>();
+        if let Err(error) = browser
+            .0
+            .run_mobile_plugin_async::<()>("openWorkspace", serde_json::json!({ "url": APP_URL }))
+            .await
+        {
+            eprintln!("Could not open the browser workspace: {error}");
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<_, ()>::new("browser-workspace")
+            .setup(|app, api| {
+                app.manage(BrowserWorkspace(api.register_android_plugin(
+                    "in.co.omnix.workspace",
+                    "BrowserWorkspacePlugin",
+                )?));
+                Ok(())
+            })
+            .build(),
+    );
+    builder
         .setup(|app| {
             let mut config = app
                 .config()
@@ -59,12 +105,19 @@ pub fn run() {
             let builder = WebviewWindowBuilder::from_config(app, &config)?
                 .initialization_script(native_ui_script())
                 .on_navigation(move |url| {
+                    #[cfg(target_os = "android")]
+                    if is_browser_action(url) {
+                        open_browser_workspace(handle.clone());
+                        return false;
+                    }
                     if requires_system_browser(url) {
                         let handle = handle.clone();
                         let _ = handle.clone().run_on_main_thread(move || {
                             if let Err(error) = show_sign_in_help(&handle) {
                                 eprintln!("Could not display sign-in help: {error}");
                             }
+                            #[cfg(target_os = "android")]
+                            open_browser_workspace(handle);
                         });
                     }
                     can_navigate(url)
@@ -167,6 +220,18 @@ mod tests {
             "http://tauri.localhost/sign-in.html",
         ] {
             assert!(can_navigate(&Url::parse(target).unwrap()));
+        }
+    }
+
+    #[test]
+    fn browser_action_matches_only_the_fixed_omnix_url() {
+        assert!(is_browser_action(&Url::parse(BROWSER_ACTION).unwrap()));
+        assert!(!can_navigate(&Url::parse(BROWSER_ACTION).unwrap()));
+        for target in [
+            "https://example.com/.well-known/omnix-open-browser",
+            "https://www.omni-x.co.in/.well-known/omnix-open-browser?next=https://example.com",
+        ] {
+            assert!(!is_browser_action(&Url::parse(target).unwrap()));
         }
     }
 }

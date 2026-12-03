@@ -1,6 +1,6 @@
 [package]
 name = "omnix"
-version = "0.1.1"
+version = "0.1.2"
 description = "Installable client for the Omnix workspace"
 edition = "2024"
 rust-version = "1.92"
