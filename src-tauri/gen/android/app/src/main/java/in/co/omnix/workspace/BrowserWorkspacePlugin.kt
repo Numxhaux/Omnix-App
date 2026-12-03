@@ -16,6 +16,20 @@ import app.tauri.plugin.Plugin
 class BrowserWorkspacePlugin(private val activity: Activity) : Plugin(activity) {
     @Keep
     @Command
+    fun signIn(invoke: Invoke) {
+        val main = activity as MainActivity
+        val args = invoke.getArgs()
+        val url = Uri.parse(args.getString("url"))
+        val callbackScheme = Uri.parse(args.getString("callback")).scheme
+        if (callbackScheme == null) {
+            invoke.reject("Omnix callback scheme is missing.")
+            return
+        }
+        main.runOnUiThread { main.signInWithChrome(url, callbackScheme, invoke) }
+    }
+
+    @Keep
+    @Command
     fun openWorkspace(invoke: Invoke) {
         val url = Uri.parse(invoke.getArgs().getString("url"))
         activity.runOnUiThread {

@@ -840,17 +840,3 @@ html[data-omnix-app] .omnix-auth-shell .omnix-primary-action:not(:disabled) {
     display: none;
   }
 }
-.on-browser-sign-in {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  margin-block: .75rem;
-  border: 1px solid currentColor;
-  border-radius: .5rem;
-  color: inherit;
-  font: inherit;
-  text-decoration: none;
-}
-.on-browser-sign-in:hover { text-decoration: underline; }
-.on-browser-sign-in:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

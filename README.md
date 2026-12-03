@@ -2,7 +2,7 @@
 
 Omnix App packages the existing authenticated Omnix client in a Tauri application. It starts at [Omnix Chat](https://www.omni-x.co.in/chat). The deployed application owns sign-in, workspaces, conversations, citations, records, and integrations. An internet connection and an Omnix account are required.
 
-The installed app uses the deployed Omnix interface. Email and password sign-in use the existing Omnix account flow. On Android, **Continue in Chrome** opens the workspace in a Chrome Custom Tab that uses the current Omnix browser session. If signed out, use the sign-in options on that page, including Google. The signed-in workspace stays in the browser tab. The embedded view has its own session. On other platforms, use email to sign in from the embedded view.
+The installed app uses the deployed Omnix interface. Email and password sign-in use the existing Omnix account flow. On Android, **Continue with Google** opens a Chrome Auth Tab and returns to Omnix to establish the app session. The app keeps the PKCE verifier in the Omnix WebView and accepts a one-time authorization code from Chrome. This requires a Chrome version that supports Auth Tabs and the exact `in.co.omnix.workspace://auth/callback` redirect in the Omnix Supabase project's allowlist. On other platforms, use email to sign in from the embedded view.
 
 The desktop **Workspace** menu opens the workspace, reloads the current page, and provides connection help. Remote pages receive no Tauri capabilities. The package contains no seed records, simulated writes, test identities, demo responses, or service credentials.
 

@@ -1,0 +1,131 @@
+use tauri::Url;
+
+const AUTHORIZE_URL: &str = "https://qsaaipuaxcreiljnwcgs.supabase.co/auth/v1/authorize";
+const WEB_CALLBACK: &str = "https://www.omni-x.co.in/auth/callback";
+pub(crate) const APP_CALLBACK: &str = "in.co.omnix.workspace://auth/callback";
+
+fn same_endpoint(candidate: &Url, endpoint: &str) -> bool {
+    let mut url = candidate.clone();
+    url.set_query(None);
+    candidate.fragment().is_none() && url.as_str() == endpoint
+}
+
+fn one_parameter(url: &Url, name: &str) -> Option<String> {
+    let mut values = url.query_pairs().filter(|(key, _)| key == name);
+    let (_, value) = values.next()?;
+    values.next().is_none().then(|| value.into_owned())
+}
+
+fn is_url_safe(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub(crate) fn browser_request(url: &Url) -> Option<Url> {
+    if !same_endpoint(url, AUTHORIZE_URL)
+        || one_parameter(url, "provider").as_deref() != Some("google")
+        || one_parameter(url, "code_challenge_method").as_deref() != Some("s256")
+    {
+        return None;
+    }
+
+    let web_callback = Url::parse(&one_parameter(url, "redirect_to")?).ok()?;
+    let challenge = one_parameter(url, "code_challenge")?;
+    if !same_endpoint(&web_callback, WEB_CALLBACK)
+        || challenge.len() != 43
+        || !is_url_safe(&challenge)
+    {
+        return None;
+    }
+
+    // Omnix generated the challenge in the WebView. The verifier stays there.
+    let mut request = Url::parse(AUTHORIZE_URL).expect("Supabase authorization URL");
+    request.query_pairs_mut().extend_pairs([
+        ("provider", "google"),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "s256"),
+        ("redirect_to", APP_CALLBACK),
+    ]);
+    Some(request)
+}
+
+pub(crate) fn web_callback(result: &str) -> Option<Url> {
+    let result = Url::parse(result).ok()?;
+    if !same_endpoint(&result, APP_CALLBACK) || result.query_pairs().any(|(key, _)| key != "code") {
+        return None;
+    }
+
+    let code = one_parameter(&result, "code")?;
+    if !(1..=256).contains(&code.len()) || !is_url_safe(&code) {
+        return None;
+    }
+    let mut callback = Url::parse(WEB_CALLBACK).expect("Omnix sign-in callback");
+    callback
+        .query_pairs_mut()
+        .append_pair("code", &code)
+        .append_pair("next", "/chat");
+    Some(callback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn google_request() -> Url {
+        let mut url = Url::parse(AUTHORIZE_URL).unwrap();
+        url.query_pairs_mut().extend_pairs([
+            ("provider", "google"),
+            ("code_challenge", &"a".repeat(43)),
+            ("code_challenge_method", "s256"),
+            ("redirect_to", WEB_CALLBACK),
+        ]);
+        url
+    }
+
+    #[test]
+    fn browser_uses_existing_pkce_challenge_and_fixed_app_callback() {
+        let url = google_request();
+        let request = browser_request(&url).unwrap();
+        assert_eq!(
+            one_parameter(&request, "code_challenge"),
+            one_parameter(&url, "code_challenge")
+        );
+        assert_eq!(
+            one_parameter(&request, "redirect_to").as_deref(),
+            Some(APP_CALLBACK)
+        );
+    }
+
+    #[test]
+    fn browser_rejects_invalid_authorization_requests() {
+        let original = google_request();
+        let base = original.as_str();
+        for invalid in [
+            base.replace("supabase.co", "example.com"),
+            base.replace("www.omni-x.co.in", "example.com"),
+            base.replace("s256", "plain"),
+            format!("{base}&code_challenge={}", "b".repeat(43)),
+        ] {
+            assert!(browser_request(&Url::parse(&invalid).unwrap()).is_none());
+        }
+    }
+
+    #[test]
+    fn only_a_single_authorization_code_returns_to_omnix() {
+        let callback = web_callback(&format!("{APP_CALLBACK}?code=some-code")).unwrap();
+        assert_eq!(
+            callback.as_str(),
+            format!("{WEB_CALLBACK}?code=some-code&next=%2Fchat")
+        );
+        for invalid in [
+            format!("{APP_CALLBACK}/other?code=some-code"),
+            format!("{APP_CALLBACK}?code=a&code=b"),
+            format!("{APP_CALLBACK}?code=a#access_token=b"),
+            format!("{APP_CALLBACK}?code=a&refresh_token=b"),
+            format!("{APP_CALLBACK}?error=access_denied"),
+        ] {
+            assert!(web_callback(&invalid).is_none());
+        }
+    }
+}

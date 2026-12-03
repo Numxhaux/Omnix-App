@@ -1,16 +1,13 @@
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
+#[cfg(any(target_os = "android", test))]
+mod chrome_auth;
+
 fn native_ui_script() -> String {
     let installer = include_str!("native_ui.js");
     let css = include_str!("native_ui.css");
     let css = serde_json::to_string(css).expect("serialize bundled native stylesheet");
-    let browser_action = if cfg!(target_os = "android") {
-        Some(BROWSER_ACTION)
-    } else {
-        None
-    };
-    let browser_action = serde_json::to_string(&browser_action).expect("serialize browser action");
-    format!("({installer})({css}, {browser_action});")
+    format!("({installer})({css});")
 }
 
 const APP_URL: &str = "https://www.omni-x.co.in/chat";
@@ -60,18 +57,58 @@ fn show_sign_in_help<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Res
 }
 
 #[cfg(target_os = "android")]
-struct BrowserWorkspace<R: tauri::Runtime>(tauri::plugin::PluginHandle<R>);
+struct BrowserWorkspace<R: tauri::Runtime> {
+    plugin: tauri::plugin::PluginHandle<R>,
+    signing_in: std::sync::atomic::AtomicBool,
+}
 
 #[cfg(target_os = "android")]
 fn open_browser_workspace(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let browser = app.state::<BrowserWorkspace<tauri::Wry>>();
         if let Err(error) = browser
-            .0
+            .plugin
             .run_mobile_plugin_async::<()>("openWorkspace", serde_json::json!({ "url": APP_URL }))
             .await
         {
             eprintln!("Could not open the browser workspace: {error}");
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
+fn sign_in_with_chrome(app: tauri::AppHandle, request: Url) {
+    use std::sync::atomic::Ordering;
+
+    tauri::async_runtime::spawn(async move {
+        let browser = app.state::<BrowserWorkspace<tauri::Wry>>();
+        if browser.signing_in.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let result = browser
+            .plugin
+            .run_mobile_plugin_async::<Option<String>>(
+                "signIn",
+                serde_json::json!({ "url": request.as_str(), "callback": chrome_auth::APP_CALLBACK }),
+            )
+            .await;
+        browser.signing_in.store(false, Ordering::Release);
+        let callback = match result {
+            Ok(Some(uri)) => chrome_auth::web_callback(&uri),
+            Ok(None) => None,
+            Err(_) => {
+                eprintln!("Chrome sign-in could not complete");
+                None
+            }
+        };
+        if let Some(window) = app.get_webview_window("main") {
+            let destination = callback.unwrap_or_else(|| {
+                Url::parse("https://www.omni-x.co.in/login?redirect=%2Fchat")
+                    .expect("Omnix login URL")
+            });
+            if window.navigate(destination).is_err() {
+                eprintln!("Could not return to Omnix after Chrome sign-in");
+            }
         }
     });
 }
@@ -83,10 +120,13 @@ pub fn run() {
     let builder = builder.plugin(
         tauri::plugin::Builder::<_, ()>::new("browser-workspace")
             .setup(|app, api| {
-                app.manage(BrowserWorkspace(api.register_android_plugin(
-                    "in.co.omnix.workspace",
-                    "BrowserWorkspacePlugin",
-                )?));
+                app.manage(BrowserWorkspace {
+                    plugin: api.register_android_plugin(
+                        "in.co.omnix.workspace",
+                        "BrowserWorkspacePlugin",
+                    )?,
+                    signing_in: Default::default(),
+                });
                 Ok(())
             })
             .build(),
@@ -106,6 +146,11 @@ pub fn run() {
                 .initialization_script(native_ui_script())
                 .on_navigation(move |url| {
                     #[cfg(target_os = "android")]
+                    if let Some(request) = chrome_auth::browser_request(url) {
+                        sign_in_with_chrome(handle.clone(), request);
+                        return false;
+                    }
+                    #[cfg(target_os = "android")]
                     if is_browser_action(url) {
                         open_browser_workspace(handle.clone());
                         return false;
@@ -116,8 +161,6 @@ pub fn run() {
                             if let Err(error) = show_sign_in_help(&handle) {
                                 eprintln!("Could not display sign-in help: {error}");
                             }
-                            #[cfg(target_os = "android")]
-                            open_browser_workspace(handle);
                         });
                     }
                     can_navigate(url)

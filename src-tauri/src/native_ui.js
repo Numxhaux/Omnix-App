@@ -1,4 +1,4 @@
-function installOmnixNativeUI(css, browserAction) {
+function installOmnixNativeUI(css) {
   'use strict';
   if (window.location.origin !== 'https://www.omni-x.co.in' || window !== window.top) return;
 
@@ -267,14 +267,6 @@ function installOmnixNativeUI(css, browserAction) {
     if (lastLocation !== window.location.href) {
       navigationCount += 1;
       lastLocation = window.location.href;
-    }
-    if (browserAction && ['/login', '/register'].includes(window.location.pathname)) {
-      const form = doc.querySelector('form:has(input[type="email"])');
-      if (form && !form.nextElementSibling?.matches('.on-browser-sign-in')) {
-        const action = element('a', 'on-browser-sign-in', 'Continue in Chrome');
-        action.href = browserAction;
-        form.after(action);
-      }
     }
     const shell = doc.querySelector(selectors.shell);
     if (!shell) return;
