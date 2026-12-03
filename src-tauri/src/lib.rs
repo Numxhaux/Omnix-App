@@ -1,7 +1,9 @@
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(desktop, target_os = "android", test))]
 mod chrome_auth;
+#[cfg(desktop)]
+mod desktop_auth;
 
 fn native_ui_script() -> String {
     let installer = include_str!("native_ui.js");
@@ -11,6 +13,8 @@ fn native_ui_script() -> String {
 }
 
 const APP_URL: &str = "https://www.omni-x.co.in/chat";
+#[cfg(any(desktop, target_os = "android"))]
+const LOGIN_URL: &str = "https://www.omni-x.co.in/login?redirect=%2Fchat";
 const BROWSER_ACTION: &str = "https://www.omni-x.co.in/.well-known/omnix-open-browser";
 
 fn is_browser_action(url: &Url) -> bool {
@@ -77,7 +81,7 @@ fn open_browser_workspace(app: tauri::AppHandle) {
 }
 
 #[cfg(target_os = "android")]
-fn sign_in_with_chrome(app: tauri::AppHandle, request: Url) {
+fn sign_in_with_chrome(app: tauri::AppHandle, challenge: String) {
     use std::sync::atomic::Ordering;
 
     tauri::async_runtime::spawn(async move {
@@ -85,16 +89,17 @@ fn sign_in_with_chrome(app: tauri::AppHandle, request: Url) {
         if browser.signing_in.swap(true, Ordering::AcqRel) {
             return;
         }
+        let request = chrome_auth::browser_request(&challenge, chrome_auth::ANDROID_CALLBACK);
         let result = browser
             .plugin
             .run_mobile_plugin_async::<Option<String>>(
                 "signIn",
-                serde_json::json!({ "url": request.as_str(), "callback": chrome_auth::APP_CALLBACK }),
+                serde_json::json!({ "url": request.as_str(), "callback": chrome_auth::ANDROID_CALLBACK }),
             )
             .await;
         browser.signing_in.store(false, Ordering::Release);
         let callback = match result {
-            Ok(Some(uri)) => chrome_auth::web_callback(&uri),
+            Ok(Some(uri)) => chrome_auth::web_callback(&uri, chrome_auth::ANDROID_CALLBACK),
             Ok(None) => None,
             Err(_) => {
                 eprintln!("Chrome sign-in could not complete");
@@ -102,10 +107,8 @@ fn sign_in_with_chrome(app: tauri::AppHandle, request: Url) {
             }
         };
         if let Some(window) = app.get_webview_window("main") {
-            let destination = callback.unwrap_or_else(|| {
-                Url::parse("https://www.omni-x.co.in/login?redirect=%2Fchat")
-                    .expect("Omnix login URL")
-            });
+            let destination =
+                callback.unwrap_or_else(|| Url::parse(LOGIN_URL).expect("Omnix login URL"));
             if window.navigate(destination).is_err() {
                 eprintln!("Could not return to Omnix after Chrome sign-in");
             }
@@ -116,6 +119,8 @@ fn sign_in_with_chrome(app: tauri::AppHandle, request: Url) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.manage(desktop_auth::DesktopSignIn::default());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(
         tauri::plugin::Builder::<_, ()>::new("browser-workspace")
@@ -145,9 +150,17 @@ pub fn run() {
             let builder = WebviewWindowBuilder::from_config(app, &config)?
                 .initialization_script(native_ui_script())
                 .on_navigation(move |url| {
-                    #[cfg(target_os = "android")]
-                    if let Some(request) = chrome_auth::browser_request(url) {
-                        sign_in_with_chrome(handle.clone(), request);
+                    #[cfg(any(desktop, target_os = "android"))]
+                    if let Some(challenge) = chrome_auth::google_challenge(url) {
+                        #[cfg(desktop)]
+                        desktop_auth::start(handle.clone(), challenge);
+                        #[cfg(target_os = "android")]
+                        sign_in_with_chrome(handle.clone(), challenge);
+                        return false;
+                    }
+                    #[cfg(desktop)]
+                    if url == &bundled_page(desktop_auth::CANCEL_PATH) {
+                        handle.state::<desktop_auth::DesktopSignIn>().cancel();
                         return false;
                     }
                     #[cfg(target_os = "android")]
@@ -218,6 +231,12 @@ fn desktop_menu<'a, R: tauri::Runtime>(
         let Some(webview) = window.get_webview_window("main") else {
             return;
         };
+        if matches!(event.id().as_ref(), "workspace" | "connection-help") {
+            let state = window.state::<desktop_auth::DesktopSignIn>();
+            if state.cancel() {
+                return;
+            }
+        }
         let result = match event.id().as_ref() {
             "workspace" => webview.navigate(Url::parse(APP_URL).expect("workspace URL")),
             "reload" => webview.reload(),

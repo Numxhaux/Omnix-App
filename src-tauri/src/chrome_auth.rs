@@ -2,7 +2,8 @@ use tauri::Url;
 
 const AUTHORIZE_URL: &str = "https://qsaaipuaxcreiljnwcgs.supabase.co/auth/v1/authorize";
 const WEB_CALLBACK: &str = "https://www.omni-x.co.in/auth/callback";
-pub(crate) const APP_CALLBACK: &str = "in.co.omnix.workspace://auth/callback";
+#[cfg(any(target_os = "android", test))]
+pub(crate) const ANDROID_CALLBACK: &str = "in.co.omnix.workspace://auth/callback";
 
 fn same_endpoint(candidate: &Url, endpoint: &str) -> bool {
     let mut url = candidate.clone();
@@ -22,7 +23,7 @@ fn is_url_safe(value: &str) -> bool {
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-pub(crate) fn browser_request(url: &Url) -> Option<Url> {
+pub(crate) fn google_challenge(url: &Url) -> Option<String> {
     if !same_endpoint(url, AUTHORIZE_URL)
         || one_parameter(url, "provider").as_deref() != Some("google")
         || one_parameter(url, "code_challenge_method").as_deref() != Some("s256")
@@ -39,20 +40,24 @@ pub(crate) fn browser_request(url: &Url) -> Option<Url> {
         return None;
     }
 
+    Some(challenge)
+}
+
+pub(crate) fn browser_request(challenge: &str, redirect: &str) -> Url {
     // Omnix generated the challenge in the WebView. The verifier stays there.
     let mut request = Url::parse(AUTHORIZE_URL).expect("Supabase authorization URL");
     request.query_pairs_mut().extend_pairs([
         ("provider", "google"),
-        ("code_challenge", &challenge),
+        ("code_challenge", challenge),
         ("code_challenge_method", "s256"),
-        ("redirect_to", APP_CALLBACK),
+        ("redirect_to", redirect),
     ]);
-    Some(request)
+    request
 }
 
-pub(crate) fn web_callback(result: &str) -> Option<Url> {
+pub(crate) fn web_callback(result: &str, endpoint: &str) -> Option<Url> {
     let result = Url::parse(result).ok()?;
-    if !same_endpoint(&result, APP_CALLBACK) || result.query_pairs().any(|(key, _)| key != "code") {
+    if !same_endpoint(&result, endpoint) || result.query_pairs().any(|(key, _)| key != "code") {
         return None;
     }
 
@@ -86,14 +91,14 @@ mod tests {
     #[test]
     fn browser_uses_existing_pkce_challenge_and_fixed_app_callback() {
         let url = google_request();
-        let request = browser_request(&url).unwrap();
+        let request = browser_request(&google_challenge(&url).unwrap(), ANDROID_CALLBACK);
         assert_eq!(
             one_parameter(&request, "code_challenge"),
             one_parameter(&url, "code_challenge")
         );
         assert_eq!(
             one_parameter(&request, "redirect_to").as_deref(),
-            Some(APP_CALLBACK)
+            Some(ANDROID_CALLBACK)
         );
     }
 
@@ -107,25 +112,29 @@ mod tests {
             base.replace("s256", "plain"),
             format!("{base}&code_challenge={}", "b".repeat(43)),
         ] {
-            assert!(browser_request(&Url::parse(&invalid).unwrap()).is_none());
+            assert!(google_challenge(&Url::parse(&invalid).unwrap()).is_none());
         }
     }
 
     #[test]
     fn only_a_single_authorization_code_returns_to_omnix() {
-        let callback = web_callback(&format!("{APP_CALLBACK}?code=some-code")).unwrap();
+        let callback = web_callback(
+            &format!("{ANDROID_CALLBACK}?code=some-code"),
+            ANDROID_CALLBACK,
+        )
+        .unwrap();
         assert_eq!(
             callback.as_str(),
             format!("{WEB_CALLBACK}?code=some-code&next=%2Fchat")
         );
         for invalid in [
-            format!("{APP_CALLBACK}/other?code=some-code"),
-            format!("{APP_CALLBACK}?code=a&code=b"),
-            format!("{APP_CALLBACK}?code=a#access_token=b"),
-            format!("{APP_CALLBACK}?code=a&refresh_token=b"),
-            format!("{APP_CALLBACK}?error=access_denied"),
+            format!("{ANDROID_CALLBACK}/other?code=some-code"),
+            format!("{ANDROID_CALLBACK}?code=a&code=b"),
+            format!("{ANDROID_CALLBACK}?code=a#access_token=b"),
+            format!("{ANDROID_CALLBACK}?code=a&refresh_token=b"),
+            format!("{ANDROID_CALLBACK}?error=access_denied"),
         ] {
-            assert!(web_callback(&invalid).is_none());
+            assert!(web_callback(&invalid, ANDROID_CALLBACK).is_none());
         }
     }
 }
