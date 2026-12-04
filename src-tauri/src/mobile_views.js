@@ -24,15 +24,26 @@ function mobileViews(icons) {
     const active = top ? view.path : '/more';
     const chat = view.path === '/chat';
     const title = chat ? view.thread ? 'Conversation' : 'New chat' : view.path === '/settings' ? 'Settings' : 'Records';
-    const workspace = escape(view.workspace?.name || 'Omnix');
-    const leading = top
-      ? `<button type="button" class="plain phone-workspace" data-action="switch" aria-haspopup="dialog" aria-label="Switch workspace: ${workspace}">${mark}<span class="workspace-name">${workspace}</span>${icon('ChevronDown')}</button>`
-      : `${button('Back', 'mobile-back', 'ChevronLeft', 'plain', true)}<div class="row brand">${mark}<span>${title}</span></div>`;
+    const workspace = escape(view.workspace?.name || 'Workspaces');
+    const mode = `<button type="button" class="plain phone-mode" data-action="mobile-mode" aria-haspopup="dialog" aria-label="Switch app mode, Omnix selected">${mark}<span>Omnix</span>${icon('ChevronDown')}</button>`;
+    const context = top
+      ? `<div class="phone-context"><button type="button" class="plain phone-workspace" data-action="switch" aria-haspopup="dialog" aria-label="Switch workspace: ${workspace}">${icon('FolderOpen')}<span class="workspace-name">${workspace}</span>${icon('ChevronDown')}</button></div>`
+      : `<div class="phone-context phone-route">${button('Back', 'mobile-back', 'ChevronLeft', 'plain', true)}<span>${title}</span></div>`;
     const name = view.profile?.display_name || view.profile?.username || 'Omnix user';
     const photo = profilePhoto(view.profile?.avatar_url);
     const profile = `<button type="button" class="plain icon phone-profile" data-action="nav:/settings" aria-label="Edit profile">${avatar(name)}${photo ? `<img src="${escape(photo)}" alt="">` : ''}</button>`;
     const bar = chat ? '' : `<nav class="navtab" aria-label="Mobile navigation">${tabs.map(([name, path, graphic]) => go(name, path, graphic, '', false, active === path ? 'aria-current="page"' : '')).join('')}</nav>`;
-    return `<div class="phone"><header class="topbar${top ? ' workspace-topbar' : ''}">${leading}${profile}</header>${view.offlineCache ? '<p class="offline-cache" role="status">Offline · Showing saved content</p>' : ''}<div class="viewport">${body}</div>${bar}</div>`;
+    const update = view.appUpdate ? button('Update', 'app-update', 'Download', 'phone-update', false, 'aria-haspopup="dialog"') : '';
+    return `<div class="phone"><header class="topbar"><div class="phone-leading">${mode}${update}</div>${profile}</header>${context}${view.offlineCache ? '<p class="offline-cache" role="status">Offline · Showing saved content</p>' : ''}<div class="viewport">${body}</div>${bar}</div>`;
+  }
+
+  function modeChoices() {
+    return `<div class="menu-list">${[
+      ['Omnix', 'Chat, search, and team workspaces', mark, 'close', true],
+      ['Omux', 'Mac terminals and coding agents', icon('Terminal'), 'mobile-control', false],
+    ].map(([name, description, graphic, action, selected]) =>
+      `<button type="button" class="${selected ? 'selected' : 'plain'}" data-action="${action}" ${selected ? 'aria-current="true"' : ''}><span class="mode-mark" aria-hidden="true">${graphic}</span><span class="grow"><strong>${name}</strong><small>${description}</small></span>${selected ? icon('Check') : ''}</button>`
+    ).join('')}</div>`;
   }
 
   function home(view) {
@@ -46,7 +57,7 @@ function mobileViews(icons) {
     return content(heading('More', 'Workspace tools and app settings.') +
       card(destinations.map(([name, path, graphic]) => row(name, '', graphic, 'nav:' + path))) +
       card([row('Settings', 'Account and workspace settings', 'Settings', 'nav:/settings'),
-        row('Omnix Control', 'Connect to Mac terminal sessions', 'Terminal', 'mobile-control')]));
+        row('Omux', 'Connect to Mac terminal sessions', 'Terminal', 'mobile-control')]));
   }
 
   function records(view, model) {
@@ -81,6 +92,7 @@ function mobileViews(icons) {
     const filters = [['All', 'All activity'], ['Unread', 'Unread'], ['Mentions', 'Mentions']];
     const segments = `<div class="segments" role="group" aria-label="Inbox filters">${filters.map(([text, key]) => button(text, 'tab:' + key, '', '', false, `aria-pressed="${choice === key}"`)).join('')}</div>`;
     return content(heading('Inbox', 'Mentions and workspace activity.', button('Mark all read', 'mark-read', 'Check', 'plain', true, view.unread ? '' : 'disabled')) +
+      (view.appUpdate ? card([row(`Omnix ${view.appUpdate} is available`, 'App update', 'Download', 'app-update')]) : '') +
       card([row('Mac agent activity', 'See sessions that need input, finished, or failed', 'Terminal', 'mobile-control-inbox')]) +
       segments + (view.inbox.length ? card(view.inbox.map(item => row(item.title, item.subtitle || date(item.updated), item.action.startsWith('mention:') ? 'Bell' : 'ListTodo', item.action, item.unread ? badge('Unread') : '')))
         : state('Inbox', 'You’re caught up', 'New activity will appear here.')));
@@ -98,5 +110,5 @@ function mobileViews(icons) {
       (rows.length ? card(rows) : state('MessagesSquare', 'No discussions yet', 'Start a conversation with your workspace.')));
   }
 
-  return { ...base, labels, shell, home, more, records, search, searchResults, inbox, discussions };
+  return { ...base, labels, shell, modeChoices, home, more, records, search, searchResults, inbox, discussions };
 }

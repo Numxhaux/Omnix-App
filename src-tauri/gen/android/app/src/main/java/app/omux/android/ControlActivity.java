@@ -1,9 +1,12 @@
 package app.omux.android;
 
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -48,9 +51,12 @@ import com.journeyapps.barcodescanner.ScanOptions;
 
 import org.json.JSONException;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
+import java.net.URI;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -60,6 +66,7 @@ public final class ControlActivity extends ComponentActivity {
     private static final String LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
     private static final java.util.concurrent.atomic.AtomicReference<String> workspaceIdentity =
             new java.util.concurrent.atomic.AtomicReference<>();
+    private static DraftKey terminalToResume;
     private static final int BACKGROUND = 0xffffffff;
     private static final int SURFACE = 0xfff6f8fa;
     private static final int PRIMARY = 0xff172333;
@@ -69,6 +76,7 @@ public final class ControlActivity extends ComponentActivity {
     private static final int TERMINAL_TEXT = 0xffe7edf4;
 
     private enum Panel { DEVICES, ADD_DEVICE, ACCOUNT, TERMINAL_PREFERENCES }
+    private record WorkspaceProfile(OmnixAccount.Session session, String name, String photo) {}
     private Panel panel = Panel.DEVICES;
     private int terminalTextSize = 14;
     private boolean followOutput = true;
@@ -145,6 +153,9 @@ public final class ControlActivity extends ComponentActivity {
     private PairingStore store;
     private OmnixAccount account;
     private OmnixAccount.Session accountSession;
+    private WorkspaceProfile workspaceProfile;
+    private Bitmap profileBitmap;
+    private ImageView profileImage;
     private List<OmnixAccount.Mac> macs = Collections.emptyList();
     private OmnixAccount.Mac attemptedMac;
     private boolean browserPending;
@@ -190,7 +201,7 @@ public final class ControlActivity extends ComponentActivity {
         workspace.startActivity(new Intent(workspace, ControlActivity.class).putExtra("showInbox", showInbox));
     }
 
-    private static OmnixAccount.Session consumeWorkspaceIdentity() {
+    private static WorkspaceProfile consumeWorkspaceIdentity() {
         String json = workspaceIdentity.getAndSet(null);
         if (json == null || json.equals("null")) return null;
         try {
@@ -200,7 +211,8 @@ public final class ControlActivity extends ComponentActivity {
             String id = data.getString("user_id");
             if (bearer.isEmpty() || bearer.length() > 8192 || expiresAt <= System.currentTimeMillis()
                     || !id.matches("[0-9a-fA-F-]{36}")) return null;
-            return new OmnixAccount.Session(bearer, "", expiresAt, "Signed in with Omnix", id);
+            var session = new OmnixAccount.Session(bearer, "", expiresAt, "Signed in with Omnix", id);
+            return new WorkspaceProfile(session, data.optString("name"), data.optString("photo"));
         } catch (JSONException error) {
             return null;
         }
@@ -223,8 +235,11 @@ public final class ControlActivity extends ComponentActivity {
         remembered = !savedPairingLink.isEmpty();
         try {
             account = new OmnixAccount(this);
-            accountSession = consumeWorkspaceIdentity();
-            if (accountSession == null) accountSession = account.restore();
+            workspaceProfile = consumeWorkspaceIdentity();
+            accountSession = workspaceProfile == null ? account.restore() : workspaceProfile.session();
+            if (workspaceProfile != null && !workspaceProfile.photo().isEmpty()) {
+                loadProfilePhoto(workspaceProfile.photo());
+            }
         } catch (IOException | JSONException error) {
             accountError = "Omnix sign-in is unavailable.";
         }
@@ -239,9 +254,24 @@ public final class ControlActivity extends ComponentActivity {
             currentId = sharedAttachment == null ? state.getString("terminal") : null;
             openedAttention = state.getString("attention");
             connect();
-        } else {
+        } else if (!resumeTerminal()) {
             showPairing();
         }
+    }
+
+    private boolean resumeTerminal() {
+        if (inbox || sharedAttachment != null || terminalToResume == null) return false;
+        DraftKey target = terminalToResume;
+        terminalToResume = null;
+        if (!remembered || !target.account().equals(accountID()) || needsLocalNetworkPermission()) return false;
+        try {
+            if (!target.device().equals(pairingFingerprint(Pairing.parse(savedPairingLink)))) return false;
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
+        currentId = target.session();
+        connect();
+        return true;
     }
 
     @Override
@@ -446,10 +476,10 @@ public final class ControlActivity extends ComponentActivity {
 
     private void showPairing() {
         panel = Panel.DEVICES;
-        page("Omnix Control", "Account", this::showAccount);
+        page("", null, null);
         if (checkingAccount) content.setTag("discovery-pending");
         LinearLayout form = scrollingContent();
-        pageHeading(form, "Omnix Control", "Connect to a Mac running Omux.");
+        pageHeading(form, "Devices", "Connect to a Mac running Omux.");
         if (client != null) {
             place(form, label("Connecting to " + connectingName + "…", 15, SECONDARY), 24);
             place(form, button("Cancel", false, () -> disconnect(null)), 8);
@@ -1031,7 +1061,7 @@ public final class ControlActivity extends ComponentActivity {
 
     private void showTerminals() {
         panel = Panel.DEVICES;
-        page("omux", "Devices", () -> disconnect(null));
+        page("", "Devices", () -> disconnect(null));
         LinearLayout list = scrollingContent();
         int waiting = (int) terminals.stream().filter(item -> "blocked".equals(item.activity()) && item.running()).count();
         pageHeading(list, inbox ? "Agent inbox" : "Terminals", inbox
@@ -1057,7 +1087,6 @@ public final class ControlActivity extends ComponentActivity {
             }), 8);
         }
         place(list, button("Phone previews", false, this::choosePreview), 12);
-        place(list, button("Account & Preferences", false, this::showAccount), 16);
         LinearLayout results = column();
         if (!inbox && terminals.size() > 1) {
             EditText search = field("Find a terminal", false);
@@ -1381,6 +1410,7 @@ public final class ControlActivity extends ComponentActivity {
 
     private void page(String heading, String action, Runnable perform) {
         back.setEnabled(panel != Panel.DEVICES || (connected ? currentId != null : client != null));
+        profileImage = null;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -1396,26 +1426,129 @@ public final class ControlActivity extends ComponentActivity {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(16), dp(8), dp(12), dp(8));
+        Button mode = button("Omux", false, () -> {});
+        mode.setContentDescription("Switch app mode, Omux selected");
+        mode.setBackground(background(Color.TRANSPARENT, 8, true));
+        mode.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_omux_mark, 0, R.drawable.ic_chevron_down, 0);
+        mode.setCompoundDrawablePadding(dp(6));
+        mode.setPadding(0, 0, dp(4), 0);
+        mode.setOnClickListener(this::showModeSwitcher);
+        bar.addView(mode);
         title = label(heading, 20, PRIMARY);
         title.setTypeface(null, Typeface.BOLD);
         title.setMaxLines(1);
         title.setEllipsize(TextUtils.TruncateAt.END);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
-        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams titleSpace = new LinearLayout.LayoutParams(0, -2, 1);
+        titleSpace.leftMargin = dp(10);
+        titleSpace.rightMargin = dp(8);
+        bar.addView(title, titleSpace);
         if (action != null) bar.addView(button(action, false, perform));
+        if (panel == Panel.DEVICES && heading.isEmpty()) bar.addView(accountAvatar());
         content.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         divider(content);
         setContentView(root);
         root.requestApplyInsets();
     }
 
+    private View accountAvatar() {
+        FrameLayout button = new FrameLayout(this);
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        button.setContentDescription("Account");
+        button.setFocusable(true);
+        button.setOnClickListener(view -> showAccount());
+        button.setBackground(background(Color.TRANSPARENT, 24, true));
+        FrameLayout circle = new FrameLayout(this);
+        circle.setBackground(background(0xffe4ebf4, 18, false));
+        circle.setClipToOutline(true);
+        button.addView(circle, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+        boolean hasProfile = workspaceProfile != null && accountID().equals(workspaceProfile.session().userID());
+        String name = hasProfile ? workspaceProfile.name() : accountSession == null ? "" : accountSession.email();
+        StringBuilder initials = new StringBuilder();
+        for (String word : name.trim().split("\\s+", 3)) {
+            if (!word.isEmpty() && initials.length() < 2) initials.appendCodePoint(word.codePointAt(0));
+        }
+        TextView fallback = label(initials.length() == 0 ? "O" : initials.toString().toUpperCase(java.util.Locale.getDefault()), 13, ACTION);
+        fallback.setGravity(Gravity.CENTER);
+        fallback.setTypeface(null, Typeface.BOLD);
+        circle.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
+        profileImage = new ImageView(this);
+        profileImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (hasProfile) profileImage.setImageBitmap(profileBitmap);
+        circle.addView(profileImage, new FrameLayout.LayoutParams(-1, -1));
+        return button;
+    }
+
+    private void loadProfilePhoto(String source) {
+        if (source.length() > 1_000_000) return;
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                byte[] bytes;
+                if (source.matches("(?s)data:image/(png|jpeg|webp);base64,.+")) {
+                    bytes = android.util.Base64.decode(source.substring(source.indexOf(',') + 1), android.util.Base64.DEFAULT);
+                } else if (source.startsWith("https://")) {
+                    var request = (javax.net.ssl.HttpsURLConnection) URI.create(source).toURL().openConnection();
+                    request.setConnectTimeout(3000);
+                    request.setReadTimeout(3000);
+                    request.setInstanceFollowRedirects(false);
+                    try (InputStream stream = request.getInputStream(); ByteArrayOutputStream image = new ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[8192];
+                        int length;
+                        while ((length = stream.read(buffer)) != -1) {
+                            if (image.size() + length > 1_000_000) return null;
+                            image.write(buffer, 0, length);
+                        }
+                        bytes = image.toByteArray();
+                    } finally {
+                        request.disconnect();
+                    }
+                } else return null;
+                if (bytes.length > 1_000_000) return null;
+                var options = new BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                options.inSampleSize = Math.max(1, Math.max(options.outWidth, options.outHeight) / 144);
+                options.inJustDecodeBounds = false;
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+            } catch (IOException | IllegalArgumentException error) {
+                return null;
+            }
+        }).thenAccept(bitmap -> runOnUiThread(() -> {
+            if (isDestroyed() || workspaceProfile == null || !accountID().equals(workspaceProfile.session().userID())) return;
+            profileBitmap = bitmap;
+            if (profileImage != null) profileImage.setImageBitmap(bitmap);
+        }));
+    }
+
+    private void showModeSwitcher(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, 1, 0, "Omnix").setOnMenuItemClickListener(item -> {
+            terminalToResume = currentId != null && selectedTerminal() != null && !accountConnection
+                    ? draftKey(currentId) : null;
+            if (isTaskRoot()) {
+                Intent workspace = getPackageManager().getLaunchIntentForPackage(getPackageName());
+                if (workspace != null) startActivity(workspace);
+            }
+            finish();
+            return true;
+        });
+        menu.getMenu().add(0, 2, 1, "Omux");
+        menu.getMenu().setGroupCheckable(0, true, true);
+        menu.getMenu().findItem(2).setChecked(true);
+        menu.show();
+    }
+
     private void showTerminalOptions(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
+        TerminalClient.Terminal terminal = selectedTerminal();
+        menu.getMenu().add("Start Omnix CLI").setOnMenuItemClickListener(item -> {
+            confirmOmnixCli(terminal.id());
+            return true;
+        }).setEnabled(canStartOmnixCli(terminal));
         menu.getMenu().add("Phone previews").setOnMenuItemClickListener(item -> {
             choosePreview();
             return true;
         });
-        TerminalClient.Terminal terminal = selectedTerminal();
         if (terminal != null && terminal.supportsAttachments()) {
             menu.getMenu().add("Attach file").setOnMenuItemClickListener(item -> {
                 attachmentTarget = draftKey(terminal.id());
@@ -1444,6 +1577,24 @@ public final class ControlActivity extends ComponentActivity {
             return true;
         });
         menu.show();
+    }
+
+    private boolean canStartOmnixCli(TerminalClient.Terminal terminal) {
+        return terminal != null && terminal.running() && !sending && replyAttention == null
+                && nativeAction.isEmpty() && !"working".equals(terminal.activity())
+                && !"blocked".equals(terminal.activity()) && !pendingReplies.containsKey(draftKey(terminal.id()));
+    }
+
+    private void confirmOmnixCli(String terminalId) {
+        new AlertDialog.Builder(this)
+                .setTitle("Start Omnix CLI")
+                .setMessage("Run omnix in this Mac terminal. Make sure it’s at a shell prompt.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Run omnix", (dialog, which) -> {
+                    if (terminalId.equals(currentId) && canStartOmnixCli(selectedTerminal())) submit("omnix\r", null);
+                    else if (terminalId.equals(currentId)) showInputStatus("This terminal can’t accept the command right now.");
+                })
+                .show();
     }
 
     private void choosePreview() {

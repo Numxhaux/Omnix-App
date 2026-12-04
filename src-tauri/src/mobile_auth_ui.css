@@ -2,8 +2,7 @@ html[data-on-phone-auth] body { margin:0; background:#fff; }
 html[data-on-phone-auth] :is(.auth-page-shell, [class*="Auth_splitLayout"]) { min-height:100dvh; padding: max(20px, env(safe-area-inset-top)) 17px max(20px, env(safe-area-inset-bottom)); align-items:start; justify-content:start; background:#fff; }
 html[data-on-phone-auth] :is([data-on-legacy-auth-card], [class*="Auth_formCard"]) { width:100%; max-width:none; padding:0; border:0; background:#fff; }
 html[data-on-phone-auth] .on-desktop-auth-brand { min-height:54px; justify-content:center; margin:0 0 20px; border-bottom:1px solid #dbe2ea; }
-html[data-on-phone-auth] .on-desktop-auth-brand .on-desktop-mark { width:24px; height:24px; background: transparent __OMNIX_WEB_LOGO__ center / contain no-repeat; }
-html[data-on-phone-auth] .on-desktop-auth-brand .on-desktop-mark::before { content: none; }
+html[data-on-phone-auth] .on-desktop-auth-brand .on-desktop-mark { width:24px; height:24px; }
 html[data-on-phone-auth] [data-on-desktop-auth="choose"] .on-desktop-auth-methods { display:grid; gap:12px; padding:15px; margin-top:15px; border:1px solid #dbe2ea; border-radius:10px; }
 html[data-on-phone-auth] .on-desktop-auth-methods :is(button, a) { min-height:44px; justify-content:center; }
 html[data-on-phone-auth] .on-desktop-auth-methods a { text-decoration:none; }

@@ -164,5 +164,4 @@ html[data-omnix-app][data-on-desktop] .omnix-auth-shell [data-on-idle] { padding
 
 [data-on-desktop] .omnix-auth-shell[data-on-legacy] :is(.omnix-page-hero, .omnix-section-card, .omnix-glass-card)::before { display: none; }
 
-[data-on-desktop] .on-desktop-mark {display:grid;place-items:center;width:31px;height:31px;border-radius:8px;background:#28496e;}
-[data-on-desktop] .on-desktop-mark::before {content:'';width:9px;height:9px;border:4px solid white;border-radius:50%;}
+[data-on-desktop] .on-desktop-mark {display:inline-block;width:31px;height:31px;background:__OMNIX_WEB_LOGO__ center / contain no-repeat;}

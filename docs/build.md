@@ -58,3 +58,22 @@ Regenerate the Xcode project with `xcodegen generate --spec src-tauri/gen/apple/
 The app follows Omnix's hosted sign-in flow. Desktop Google sign-in uses the system browser and a temporary loopback callback. Android uses Chrome Auth Tabs, and iOS uses Authentication Services. Both mobile Google flows require the existing Supabase redirect allowlist entry `in.co.omnix.workspace://auth/callback`.
 
 Follow the target platform's signing and distribution requirements before distributing a production build. The commands above cover source builds and local testing.
+
+## Notify installed users of an update
+
+Set `OMNIX_UPDATE_REPOSITORY` to a **public** GitHub distribution repository in `owner/repository` form when building. This is required when the default `bibek200620/Omnix-App` repository is private. Users need one install of a build configured for that repository.
+
+On later launches, Omnix checks the distribution repository’s latest stable release. Publish a GitHub Release tagged `vMAJOR.MINOR.PATCH` and attach the matching file before making it the latest release. A branch push leaves the installed app version unchanged.
+
+| Installed build | Release asset |
+| --- | --- |
+| Android release APK | `omnix-android.apk` |
+| Android debug APK | `omnix-android-debug.apk` |
+| iOS App Store release | `omnix-ios-store.txt` |
+| macOS Apple silicon | `omnix-macos-arm64.dmg` |
+| macOS Intel | `omnix-macos-x64.dmg` |
+| Windows x64 | `omnix-windows-x64-setup.exe` |
+
+Set the same version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` before building. On Android, also use a higher version code and the signing key and package ID of the installed build. For iOS, publish the App Store update first, include the App Store link in the GitHub Release notes, and attach `omnix-ios-store.txt` containing that link.
+
+Users see one popup per detected version. The notice stays in Inbox and the left-side **Update** button opens the release details until they install a build at that version or later.

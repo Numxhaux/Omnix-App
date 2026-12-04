@@ -11,29 +11,71 @@ private let terminalBackground = Color(red: 23 / 255, green: 35 / 255, blue: 51 
 
 @MainActor
 struct ControlView: View {
+    private struct ResumeTerminal {
+        let account: UUID?
+        let device: String
+        let id: UUID
+    }
+
+    private static var terminalToResume: ResumeTerminal?
     @ViewState private var connection = MobileConnection()
     @ViewState private var account: PhoneAccount
     @ViewState private var showInbox: Bool
+    @ViewState private var reconnectTo: ResumeTerminal?
+    @ViewState private var restoredTerminal: UUID?
     @Environment(\.scenePhase) private var scenePhase
 
-    let close: () -> Void
+    private let workspaceUser: UUID?
+    private let close: () -> Void
 
     init(identity: WorkspaceIdentity?, showInbox: Bool, close: @escaping () -> Void) {
         _account = ViewState(initialValue: PhoneAccount(workspaceIdentity: identity))
         _showInbox = ViewState(initialValue: showInbox)
+        workspaceUser = identity?.userID
+        if !showInbox {
+            if let target = Self.terminalToResume, target.account == identity?.userID {
+                _reconnectTo = ViewState(initialValue: target)
+            }
+            Self.terminalToResume = nil
+        }
         self.close = close
     }
 
     var body: some View {
         NavigationStack {
             if connection.state == .connected {
-                TerminalList(connection: connection, account: account, showInbox: $showInbox, close: close)
+                TerminalList(connection: connection, account: account, showInbox: $showInbox,
+                             close: close, switchFromTerminal: switchFromTerminal)
+                    .navigationDestination(item: $restoredTerminal) { id in
+                        TerminalDetail(connection: connection, terminalID: id, title: "Terminal") {
+                            switchFromTerminal(id)
+                        }
+                    }
             } else {
                 DevicesView(connection: connection, account: account, close: close)
             }
         }
         .id(connection.state == .connected)
         .tint(controlAccent)
+        .task {
+            guard let target = reconnectTo else { return }
+            if target.device == pairingFingerprint {
+                connection.connect()
+            } else {
+                reconnectTo = nil
+            }
+        }
+        .onChange(of: connection.state) { _, state in
+            if state == .disconnected {
+                restoredTerminal = nil
+                reconnectTo = nil
+            } else if state == .connected, let target = reconnectTo {
+                reconnectTo = nil
+                if connection.terminals.contains(where: { $0.id == target.id }) {
+                    restoredTerminal = target.id
+                }
+            }
+        }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
@@ -44,6 +86,75 @@ struct ControlView: View {
             }
         }
         .onDisappear { connection.disconnect() }
+    }
+
+    private var pairingFingerprint: String? {
+        (try? SessionPairing(link: connection.pairingLink))?.pairingFingerprint
+    }
+
+    private func switchFromTerminal(_ id: UUID) {
+        if connection.remembersMac, let device = pairingFingerprint,
+           connection.terminals.contains(where: { $0.id == id }) {
+            Self.terminalToResume = ResumeTerminal(account: workspaceUser, device: device, id: id)
+        }
+        close()
+    }
+}
+
+private struct OmuxModeMenu: View {
+    let close: () -> Void
+
+    var body: some View {
+        Menu {
+            Button("Omnix", action: close)
+            Button {} label: { Label("Omux", systemImage: "checkmark") }
+        } label: {
+            HStack(spacing: 5) {
+                Path { mark in
+                    mark.move(to: CGPoint(x: 3, y: 4))
+                    mark.addLine(to: CGPoint(x: 9, y: 8.5))
+                    mark.addLine(to: CGPoint(x: 3, y: 13))
+                    mark.move(to: CGPoint(x: 12, y: 13))
+                    mark.addLine(to: CGPoint(x: 19, y: 13))
+                }
+                .stroke(style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .frame(width: 21, height: 17)
+                Text("Omux").fontWeight(.semibold)
+                Image(systemName: "chevron.down").font(.caption)
+            }
+        }
+        .accessibilityLabel("Switch app mode, Omux selected")
+    }
+}
+
+private struct OmuxAccountAvatar: View {
+    let account: PhoneAccount
+
+    private var initials: String {
+        let name = account.workspaceProfile?.name ?? account.verifiedEmail ?? ""
+        return String(name.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first)).uppercased()
+    }
+
+    var body: some View {
+        ZStack {
+            Circle().fill(controlAccent.opacity(0.14))
+            Text(initials.isEmpty ? "O" : initials)
+                .font(.caption.weight(.bold))
+            #if os(iOS)
+            if let data = account.workspaceProfile?.photoData, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if let url = account.workspaceProfile?.photoURL {
+                AsyncImage(url: url) { phase in
+                    phase.image?.resizable().scaledToFill()
+                }
+            }
+            #endif
+        }
+        .frame(width: 34, height: 34)
+        .clipShape(Circle())
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityLabel("Account")
     }
 }
 
@@ -56,7 +167,7 @@ private struct DevicesView: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Omnix Control").font(.system(size: 28, weight: .semibold))
+                    Text("Devices").font(.system(size: 28, weight: .semibold))
                     Text("Connect to a Mac running Omux.").foregroundStyle(.secondary)
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
@@ -127,18 +238,17 @@ private struct DevicesView: View {
                 .disabled(connection.state == .connecting)
             }
         }
-        .navigationTitle("Omnix Control")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await account.refreshDevices() }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Back to Omnix", action: close)
+                OmuxModeMenu(close: close)
             }
             ToolbarItem(placement: .primaryAction) {
                 NavigationLink {
                     MobileAccountView(connection: connection, account: account)
                 } label: {
-                    Label("Account", systemImage: "person.crop.circle")
+                    OmuxAccountAvatar(account: account)
                 }
             }
         }
@@ -290,6 +400,7 @@ private struct TerminalList: View {
     let account: PhoneAccount
     @Binding var showInbox: Bool
     let close: () -> Void
+    let switchFromTerminal: (UUID) -> Void
     @ViewState private var search = ""
 
     private var matchingTerminals: [TerminalSessionInfo] {
@@ -337,13 +448,13 @@ private struct TerminalList: View {
         .searchable(text: $search, prompt: "Find a terminal")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Back to Omnix", action: close)
+                OmuxModeMenu(close: close)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 NavigationLink {
                     MobileAccountView(connection: connection, account: account)
                 } label: {
-                    Label("Account", systemImage: "person.crop.circle")
+                    OmuxAccountAvatar(account: account)
                 }
                 Button("Devices") { connection.disconnect() }
             }
@@ -352,7 +463,9 @@ private struct TerminalList: View {
 
     private func terminalRow(_ terminal: TerminalSessionInfo) -> some View {
         NavigationLink {
-            TerminalDetail(connection: connection, terminalID: terminal.id, title: terminal.title)
+            TerminalDetail(connection: connection, terminalID: terminal.id, title: terminal.title) {
+                switchFromTerminal(terminal.id)
+            }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 Label(terminal.title.isEmpty ? "Terminal" : terminal.title, systemImage: "terminal")
@@ -378,7 +491,9 @@ private struct TerminalDetail: View {
     let connection: MobileConnection
     let terminalID: UUID
     let title: String
+    let switchMode: () -> Void
     @ViewState private var input = ""
+    @ViewState private var confirmsOmnixCli = false
     @AppStorage("terminalTextSize") private var textSize = 14
     @AppStorage("followTerminalOutput") private var followOutput = true
 
@@ -388,6 +503,10 @@ private struct TerminalDetail: View {
 
     private var canSend: Bool {
         terminal?.isRunning == true && !connection.sending
+    }
+
+    private var canStartOmnixCli: Bool {
+        canSend && terminal?.activity != "working" && terminal?.activity != "blocked"
     }
 
     var body: some View {
@@ -414,6 +533,8 @@ private struct TerminalDetail: View {
                     }
                     .toolbar {
                         Menu {
+                            Button("Start Omnix CLI", systemImage: "terminal") { confirmsOmnixCli = true }
+                                .disabled(!canStartOmnixCli)
                             #if os(iOS)
                             Button("Copy Output") { UIPasteboard.general.string = output }
                             #endif
@@ -449,6 +570,18 @@ private struct TerminalDetail: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { OmuxModeMenu(close: switchMode) }
+        }
+        .alert("Start Omnix CLI", isPresented: $confirmsOmnixCli) {
+            Button("Cancel", role: .cancel) {}
+            Button("Run omnix") {
+                guard canStartOmnixCli else { return }
+                Task { _ = await connection.send(Data("omnix\r".utf8), to: terminalID) }
+            }
+        } message: {
+            Text("Run omnix in this Mac terminal. Make sure it’s at a shell prompt.")
+        }
         .onAppear {
             connection.select(terminalID)
             input = connection.draft(for: terminalID)

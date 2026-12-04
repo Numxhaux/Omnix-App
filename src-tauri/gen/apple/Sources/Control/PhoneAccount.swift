@@ -18,6 +18,7 @@ final class PhoneAccount {
 
     var isSignedIn: Bool { workspaceIdentity != nil || session != nil }
     var verifiedEmail: String? { session?.identity.email }
+    var workspaceProfile: WorkspaceProfile? { workspaceIdentity?.profile }
     var usesWorkspaceIdentity: Bool { workspaceIdentity != nil }
     init(workspaceIdentity: WorkspaceIdentity?) {
         self.workspaceIdentity = workspaceIdentity

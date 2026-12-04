@@ -36,14 +36,14 @@ kbd{font:600 11px/1.2 inherit;font-family:inherit;border:1px solid var(--line);b
 .workspaceButton{width:100%;justify-content:space-between;padding:7px;text-align:left;min-height:50px}
 .workspaceButton span:last-of-type{flex:1;min-width:0;white-space:normal}
 .workspaceButton small{display:block}
-.mark{display:inline-grid;place-items:center;background:var(--blue);color:#fff;width:31px;height:31px;flex:none;border-radius:8px}
-.mark svg{width:20px;height:20px}
-.sidebar .workspaceButton .mark { background: transparent __OMNIX_WEB_LOGO__ center / contain no-repeat; }
-.sidebar .workspaceButton .mark svg { display: none; }
+.mark{display:inline-block;width:31px;height:31px;flex:none;background:__OMNIX_WEB_LOGO__ center / contain no-repeat}
 .nav{display:grid;gap:2px}
 .nav h3{padding:4px 7px;color:var(--sub);font-size:11px}
 .nav button{width:100%;justify-content:flex-start;padding:5px 8px;min-height:33px;font-weight:560}
 .profile-button{margin-top:auto;justify-content:flex-start}
+.sidebar .update-button{margin-top:auto;justify-content:flex-start;background:var(--blue-soft);color:var(--blue-on);border-color:transparent}
+.sidebar .update-button + .profile-button{margin-top:0}
+.collapsed .sidebar .update-button{justify-content:center}
 .avatar{display:inline-grid;place-items:center;background:var(--blue-soft);color:var(--blue-on);width:28px;height:28px;flex:none;border-radius:50%;font-size:10px;font-weight:700}
 .collapsed .sidebar{padding:13px 8px}
 .collapsed .sidebar span:not(.mark):not(.avatar),.collapsed .sidebar small,.collapsed .sidebar h3,.collapsed .sidebar .recent{display:none}

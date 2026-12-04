@@ -68,10 +68,29 @@ func omnixIOSOpenWebsite(_ address: UnsafePointer<CChar>) {
     Task { @MainActor in UIApplication.shared.open(url) }
 }
 
+struct WorkspaceProfile: Sendable {
+    let name: String
+    let photoURL: URL?
+    let photoData: Data?
+
+    init(_ values: [String: Any]) {
+        name = String((values["name"] as? String ?? "").prefix(100))
+        let photo = values["photo"] as? String ?? ""
+        photoURL = photo.count <= 1_000_000 && photo.hasPrefix("https://") ? URL(string: photo) : nil
+        let dataPrefixes = ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"]
+        if photo.count <= 1_000_000, let prefix = dataPrefixes.first(where: { photo.hasPrefix($0) }) {
+            photoData = Data(base64Encoded: String(photo.dropFirst(prefix.count)))
+        } else {
+            photoData = nil
+        }
+    }
+}
+
 struct WorkspaceIdentity: Sendable {
     let accessToken: String
     let expiresAt: Date
     let userID: UUID
+    let profile: WorkspaceProfile
 
     init?(_ result: Any?) {
         guard let values = result as? [String: Any],
@@ -83,6 +102,7 @@ struct WorkspaceIdentity: Sendable {
         accessToken = token
         expiresAt = Date(timeIntervalSince1970: expiry)
         userID = id
+        profile = WorkspaceProfile(values)
     }
 }
 
