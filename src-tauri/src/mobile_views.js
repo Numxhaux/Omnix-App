@@ -33,7 +33,8 @@ function mobileViews(icons) {
     const photo = profilePhoto(view.profile?.avatar_url);
     const profile = `<button type="button" class="plain icon phone-profile" data-action="nav:/settings" aria-label="Edit profile">${avatar(name)}${photo ? `<img src="${escape(photo)}" alt="">` : ''}</button>`;
     const bar = chat ? '' : `<nav class="navtab" aria-label="Mobile navigation">${tabs.map(([name, path, graphic]) => go(name, path, graphic, '', false, active === path ? 'aria-current="page"' : '')).join('')}</nav>`;
-    return `<div class="phone"><header class="topbar">${mode}${profile}</header>${context}${view.offlineCache ? '<p class="offline-cache" role="status">Offline · Showing saved content</p>' : ''}<div class="viewport">${body}</div>${bar}</div>`;
+    const update = view.appUpdate ? button('Update', 'app-update', 'Download', 'phone-update', false, 'aria-haspopup="dialog"') : '';
+    return `<div class="phone"><header class="topbar"><div class="phone-leading">${mode}${update}</div>${profile}</header>${context}${view.offlineCache ? '<p class="offline-cache" role="status">Offline · Showing saved content</p>' : ''}<div class="viewport">${body}</div>${bar}</div>`;
   }
 
   function modeChoices() {
@@ -91,6 +92,7 @@ function mobileViews(icons) {
     const filters = [['All', 'All activity'], ['Unread', 'Unread'], ['Mentions', 'Mentions']];
     const segments = `<div class="segments" role="group" aria-label="Inbox filters">${filters.map(([text, key]) => button(text, 'tab:' + key, '', '', false, `aria-pressed="${choice === key}"`)).join('')}</div>`;
     return content(heading('Inbox', 'Mentions and workspace activity.', button('Mark all read', 'mark-read', 'Check', 'plain', true, view.unread ? '' : 'disabled')) +
+      (view.appUpdate ? card([row(`Omnix ${view.appUpdate} is available`, 'App update', 'Download', 'app-update')]) : '') +
       card([row('Mac agent activity', 'See sessions that need input, finished, or failed', 'Terminal', 'mobile-control-inbox')]) +
       segments + (view.inbox.length ? card(view.inbox.map(item => row(item.title, item.subtitle || date(item.updated), item.action.startsWith('mention:') ? 'Bell' : 'ListTodo', item.action, item.unread ? badge('Unread') : '')))
         : state('Inbox', 'You’re caught up', 'New activity will appear here.')));

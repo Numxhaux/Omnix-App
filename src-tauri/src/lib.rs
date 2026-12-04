@@ -1,4 +1,7 @@
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use std::sync::{Arc, Mutex};
+
+mod app_update;
 
 #[cfg(any(desktop, mobile, test))]
 mod chrome_auth;
@@ -48,7 +51,8 @@ fn native_ui_script() -> String {
     #[cfg(not(mobile))]
     let resume = "null";
     let platform = std::env::consts::OS;
-    format!("({installer})({css}, (() => {{ {icons}\nreturn icons; }})(), ({views}), ({settings}), ({data}), ({api}), () => ({auth})({auth_css}, '{platform}'), '{font}', '{platform}', '{control}', ({resume}));")
+    let version = env!("CARGO_PKG_VERSION");
+    format!("({installer})({css}, (() => {{ {icons}\nreturn icons; }})(), ({views}), ({settings}), ({data}), ({api}), () => ({auth})({auth_css}, '{platform}'), '{font}', '{platform}', '{control}', ({resume}), '{version}');")
 }
 
 const APP_URL: &str = "https://www.omni-x.co.in/chat";
@@ -91,6 +95,7 @@ fn can_open_web_page(url: &Url) -> bool {
     url.scheme() == "https"
         && !requires_system_browser(url)
         && !is_browser_action(url)
+        && url.as_str() != app_update::ACTION_URL
         && website_destination(url).is_none()
 }
 
@@ -136,7 +141,8 @@ struct BrowserWorkspace<R: tauri::Runtime> {
 }
 
 #[cfg(target_os = "android")]
-fn run_browser_action(app: tauri::AppHandle, command: &'static str, url: &'static str) {
+fn run_browser_action(app: tauri::AppHandle, command: &'static str, url: impl Into<String>) {
+    let url = url.into();
     tauri::async_runtime::spawn(async move {
         let browser = app.state::<BrowserWorkspace<tauri::Wry>>();
         let args = if command == "openControl" {
@@ -224,6 +230,8 @@ pub fn run() {
                 .clone();
             config.url = WebviewUrl::External(HOME_URL.parse()?);
             let handle = app.handle().clone();
+            let update = Arc::new(Mutex::new(None::<semver::Version>));
+            let page_update = update.clone();
             let builder = WebviewWindowBuilder::from_config(app, &config)?;
             #[cfg(target_os = "macos")]
             let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
@@ -249,6 +257,18 @@ pub fn run() {
                         run_browser_action(handle.clone(), "openWebsite", destination);
                         #[cfg(target_os = "ios")]
                         ios::open_website(destination);
+                        return false;
+                    }
+                    if url.as_str() == app_update::ACTION_URL {
+                        let destination = app_update::releases_url();
+                        #[cfg(desktop)]
+                        if open::that_detached(destination).is_err() {
+                            eprintln!("Could not open the Omnix release page");
+                        }
+                        #[cfg(target_os = "android")]
+                        run_browser_action(handle.clone(), "openWebsite", destination);
+                        #[cfg(target_os = "ios")]
+                        ios::open_website(&destination);
                         return false;
                     }
                     #[cfg(mobile)]
@@ -296,8 +316,7 @@ pub fn run() {
                     }
                     can_navigate(url)
                 });
-            #[cfg(any(debug_assertions, target_os = "android"))]
-            let builder = builder.on_page_load(|webview, event| {
+            let builder = builder.on_page_load(move |webview, event| {
                 if event.event() == tauri::webview::PageLoadEvent::Finished
                     && event.url().origin() == Url::parse(APP_URL).expect("workspace URL").origin()
                 {
@@ -309,8 +328,9 @@ pub fn run() {
                             run_browser_action(webview.app_handle().clone(), "showOfflineWorkspace", HOME_URL);
                         }
                     }
-                    #[cfg(not(target_os = "android"))]
-                    let _ = webview;
+                    if let Some(version) = page_update.lock().ok().and_then(|value| value.clone()) {
+                        let _ = webview.eval(update_script(&version));
+                    }
                     #[cfg(debug_assertions)]
                     match event.url().path() {
                         "/login" => eprintln!("Omnix sign-in loaded"),
@@ -327,11 +347,27 @@ pub fn run() {
                     tauri::webview::NewWindowResponse::Deny
                 }
             });
-            builder.build()?;
+            let window = builder.build()?;
+            if let Some(asset) = app_update::asset_name() {
+                tauri::async_runtime::spawn(async move {
+                    let Some(version) = app_update::check(asset).await else { return };
+                    if let Ok(mut value) = update.lock() {
+                        *value = Some(version.clone());
+                    }
+                    let _ = window.eval(update_script(&version));
+                });
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("could not start Omnix");
+}
+
+fn update_script(version: &semver::Version) -> String {
+    format!(
+        "if (location.origin === 'https://www.omni-x.co.in') {{ window.omnixAvailableUpdate = '{}'; window.dispatchEvent(new Event('omnix-app-update')); }}",
+        version,
+    )
 }
 
 #[cfg(desktop)]

@@ -1,4 +1,4 @@
-function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, createApi, installAuth, font, platform, controlUrl, makeResume) {
+function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, createApi, installAuth, font, platform, controlUrl, makeResume, appVersion) {
   'use strict';
   if (location.origin !== 'https://www.omni-x.co.in' || window !== window.top) return;
   const doc = document;
@@ -21,9 +21,13 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   const homeRoute = '/dashboard';
   const phone = platform === 'ios' || platform === 'android';
   const resume = phone ? makeResume?.(localStorage) : null;
+  const updateKey = `omnix.appUpdate.available.${appVersion}`;
+  const releaseVersion = /^\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?$/;
+  const savedUpdate = stored(updateKey);
   const durableRecords = new Set(['/decisions', '/tasks', '/initiatives', '/history']);
   const state = {
     path: homeRoute, route: homeRoute, phone, user: '', workspace: null, workspaces: [], profile: null,
+    appUpdate: releaseVersion.test(savedUpdate) ? savedUpdate : '',
     recents: [], unread: 0, collapsed: false, channel: null, thread: null, messages: [],
     draft: '', attachments: [], streaming: false, busy: false, evidence: '', sourceTab: 'Evidence',
     board: false, query: '', tab: '', filter: '', sort: '', period: '', work: [], attention: [], inbox: [], channels: [],
@@ -60,6 +64,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   let mobileDepth = 0;
   let stopWatchingSignIn;
   let cachedPage = false;
+  let announcedUpdate = stored('omnix.appUpdate.announced');
 
   function cachedGet(url, { signal, workspace } = {}) {
     const account = transport.context();
@@ -213,6 +218,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         ? canvas.querySelector('[data-action="mobile-mode"]') : dialogOrigin;
       origin?.focus({ preventScroll: true });
       dialogOrigin = null;
+      showPendingUpdate();
     });
     dialog.addEventListener('click', event => {
       if (event.target !== dialog) return;
@@ -246,6 +252,28 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       target?.focus({ preventScroll: true });
       if (field === 'draft' && selection[0] !== null) target?.setSelectionRange(...selection);
     }
+    showPendingUpdate();
+  }
+
+  function showPendingUpdate() {
+    if (!state.appUpdate || state.appUpdate === announcedUpdate || booting || !session || dialog.open) return;
+    announcedUpdate = state.appUpdate;
+    try { store('omnix.appUpdate.announced', announcedUpdate); } catch { /* Suppress repeats for this session. */ }
+    updateDialog();
+  }
+
+  function updateDialog() {
+    showDialog(`Omnix ${state.appUpdate} is available`,
+      `<div class="dialog-actions">${v.button('Later', 'close', '', 'plain')}${v.button('View update', 'app-update-download', 'Download', 'primary')}</div>`,
+      { description: 'Open the release page for installation options.', closeButton: false });
+  }
+
+  function syncAppUpdate() {
+    const version = window.omnixAvailableUpdate;
+    if (typeof version !== 'string' || !releaseVersion.test(version) || state.appUpdate === version) return;
+    state.appUpdate = version;
+    try { store(updateKey, version); } catch { /* The update remains available for this session. */ }
+    render();
   }
 
   function pageState(icon, title, description, action = '') {
@@ -666,7 +694,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     toastTimer = setTimeout(() => { feedback.textContent = ''; }, 4200);
   }
 
-  function showDialog(title, body, { anchor, submit, description = '' } = {}) {
+  function showDialog(title, body, { anchor, submit, description = '', closeButton = true } = {}) {
     dialogOrigin = root.activeElement;
     dialogSubmit = submit;
     dialog.className = anchor ? 'anchored' : '';
@@ -676,7 +704,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       dialog.style.setProperty('--origin-y', Math.max(12, Math.min(box.bottom + 6, innerHeight - 290)) + 'px');
     }
     dialog.setAttribute('aria-labelledby', 'dialog-title');
-    dialog.innerHTML = `<div class="heading"><div><h2 id="dialog-title">${v.escape(title)}</h2>${description ? `<p>${v.escape(description)}</p>` : ''}</div>${v.button('Close', 'close', 'X', 'plain', true)}</div>${body}`;
+    dialog.innerHTML = `<div class="heading"><div><h2 id="dialog-title">${v.escape(title)}</h2>${description ? `<p>${v.escape(description)}</p>` : ''}</div>${closeButton ? v.button('Close', 'close', 'X', 'plain', true) : ''}</div>${body}`;
     if (!dialog.open) dialog.showModal();
   }
 
@@ -1073,6 +1101,11 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         case 'switch': switcher(target); break;
         case 'collapse': state.collapsed = !state.collapsed; render(); root.querySelector('[data-action="collapse"]')?.focus(); break;
         case 'close': closeDialog(); break;
+        case 'app-update': if (state.appUpdate) updateDialog(); break;
+        case 'app-update-download':
+          closeDialog();
+          location.assign('/.well-known/omnix-update');
+          break;
         case 'tab':
           if (state.path === '/chat') state.sourceTab = value;
           else state.tab = value;
@@ -1356,6 +1389,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       stopWatchingSignIn = () => { observer.disconnect(); stopWatchingSignIn = undefined; };
     }
     checkSession();
+    window.addEventListener('omnix-app-update', syncAppUpdate);
+    syncAppUpdate();
     const watchdog = setInterval(checkSession, 1500);
     window.addEventListener('pagehide', () => clearInterval(watchdog), { once: true });
     window.addEventListener('popstate', () => {

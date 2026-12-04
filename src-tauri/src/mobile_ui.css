@@ -1,5 +1,7 @@
 .phone .topbar{border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 8px 0 14px;min-height:52px;flex:none}
 .phone .phone-mode{min-height:44px;padding:0 9px 0 0;font-size:17px;font-weight:700}
+.phone .phone-leading{display:flex;align-items:center;gap:6px;min-width:0}
+.phone .phone-update{padding:0 8px;font-size:12px;background:var(--blue-soft);color:var(--blue-on);border-color:transparent}
 .phone :is(.phone-mode,.phone-workspace), .phone-mode-switcher button{touch-action:manipulation}
 .phone :is(.phone-mode,.phone-workspace) > svg:last-child{color:var(--sub);width:14px;height:14px}
 .phone .phone-context{display:flex;align-items:center;flex:none;min-width:0;padding:0 14px;color:var(--sub)}

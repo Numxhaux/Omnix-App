@@ -50,7 +50,8 @@ function desktopViews(icons) {
     const title = view.thread?.title || labels[path] || 'Home';
     const topbar = path === '/dashboard' ? go('Search', '/search', 'Search') : path === '/chat' && view.thread ? tools(button(view.evidence ? 'Hide sources' : 'Sources', 'evidence', 'PanelRight'), button('Conversation options', 'chat-options', 'MoreHorizontal', 'plain', true)) : path === '/chat' ? go('Conversations', '/history', 'History') : path === '/conversations' ? button('New discussion', 'create', 'Plus', 'primary') : view.details ? tools(button('Edit', 'edit', 'SquarePen'), button('Record options', 'record-options', 'MoreHorizontal', 'plain', true)) : '';
     const chrome = `<header class="titlebar" data-tauri-drag-region="deep"><div class="row">${button('Toggle navigation', 'collapse', 'PanelLeft', 'plain', true, `aria-expanded="${!collapsed}" data-tauri-drag-region="false"`)}</div><span>Omnix</span></header>`;
-    return `<div class="window">${chrome}<div class="shell${collapsed ? ' collapsed' : ''}"><aside class="sidebar">${selector}${rail}${footer}</aside><div class="surface"><div class="crumb"><span class="row">${escape(workspace?.name || 'Omnix')}${icon('ChevronRight')}<strong>${escape(title)}</strong></span>${topbar}</div><div class="viewport">${body}</div></div></div></div>`;
+    const update = view.appUpdate ? button('Update', 'app-update', 'Download', 'update-button', collapsed, 'aria-haspopup="dialog"') : '';
+    return `<div class="window">${chrome}<div class="shell${collapsed ? ' collapsed' : ''}"><aside class="sidebar">${selector}${rail}${update}${footer}</aside><div class="surface"><div class="crumb"><span class="row">${escape(workspace?.name || 'Omnix')}${icon('ChevronRight')}<strong>${escape(title)}</strong></span>${topbar}</div><div class="viewport">${body}</div></div></div></div>`;
   }
 
   function row(title, subtitle, graphic, target, extra = '', className = '') {
@@ -142,7 +143,8 @@ function desktopViews(icons) {
   }
 
   function inbox(view) {
-    return `<main class="content inbox">${heading('Inbox', 'Review mentions, invitations, and workspace activity.', button('Mark all read', 'mark-read', 'Check', '', false, view.unread ? '' : 'disabled'))}${segments(['All activity', 'Unread', 'Mentions'], view.tab || 'All activity')}${view.inbox.length ? `<div class="card record-list">${view.inbox.map(item => row(item.title, item.subtitle, '', item.action, `<small>${date(item.updated)}</small>`, item.unread ? 'unread' : '')).join('')}</div>` : state('Inbox', 'You’re caught up', 'There’s no unread activity.', button('All activity', 'tab:All activity'))}</main>`;
+    const update = view.appUpdate ? `<div class="card record-list">${row(`Omnix ${view.appUpdate} is available`, 'App update', 'Download', 'app-update')}</div>` : '';
+    return `<main class="content inbox">${heading('Inbox', 'Review mentions, invitations, and workspace activity.', button('Mark all read', 'mark-read', 'Check', '', false, view.unread ? '' : 'disabled'))}${update}${segments(['All activity', 'Unread', 'Mentions'], view.tab || 'All activity')}${view.inbox.length ? `<div class="card record-list">${view.inbox.map(item => row(item.title, item.subtitle, '', item.action, `<small>${date(item.updated)}</small>`, item.unread ? 'unread' : '')).join('')}</div>` : state('Inbox', 'You’re caught up', 'There’s no unread activity.', button('All activity', 'tab:All activity'))}</main>`;
   }
 
   function workspaces(view) {
