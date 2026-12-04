@@ -6,7 +6,7 @@ function desktopViews(icons) {
   }
   const go = (label, route, graphic, style, iconOnly, extra) => button(label, 'nav:' + route, graphic, style, iconOnly, extra);
   const tools = (...controls) => `<div class="tools">${controls.join('')}</div>`;
-  const mark = '<span class="mark" aria-hidden="true"><svg viewBox="0 0 34 34"><path fill="currentColor" fill-rule="evenodd" d="M17 2.125A14.875 14.875 0 1 0 17 31.875 14.875 14.875 0 0 0 17 2.125ZM17 9.695a7.305 7.305 0 1 0 0 14.61 7.305 7.305 0 0 0 0-14.61Z"/></svg></span>';
+  const mark = '<span class="mark" aria-hidden="true"></span>';
   const initials = name => (name || 'Omnix').trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   const avatar = name => `<span class="avatar" aria-hidden="true">${escape(initials(name))}</span>`;
   const heading = (title, description = '', action = '') => `<div class="heading"><div><h1>${escape(title)}</h1>${description ? `<p>${escape(description)}</p>` : ''}</div>${action}</div>`;

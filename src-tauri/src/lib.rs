@@ -32,10 +32,9 @@ fn native_ui_script() -> String {
     let auth = include_str!("desktop_auth_ui.js");
     let auth_css = include_str!("desktop_auth_ui.css");
     #[cfg(mobile)]
-    let auth_css = [auth_css, include_str!("mobile_auth_ui.css")]
-        .join("\n")
-        .replace("__OMNIX_WEB_LOGO__", &brand);
-    let auth_css = serde_json::to_string(&auth_css).expect("auth stylesheet");
+    let auth_css = [auth_css, include_str!("mobile_auth_ui.css")].join("\n");
+    let auth_css = serde_json::to_string(&auth_css.replace("__OMNIX_WEB_LOGO__", &brand))
+        .expect("auth stylesheet");
     #[cfg(desktop)]
     let font = STANDARD.encode(include_bytes!("desktop_inter.woff2"));
     #[cfg(mobile)]

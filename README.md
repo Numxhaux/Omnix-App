@@ -28,7 +28,7 @@ These captures show the implemented client UI with sample workspace data, render
 - **Ask and verify.** Chat about workspace sources and open the evidence behind a response.
 - **Find and follow work.** Search across records, follow discussions and mentions, and manage tasks in a list or on a board.
 - **Switch spaces on your phone.** Tap the workspace name to open the switcher and expand a parent workspace to see its subspaces. Android can resume recent work and open chat, search, or Control from launcher shortcuts.
-- **Check on a Mac from your phone.** Pair with an existing Omux host through **More → Omnix Control**. Android also has an Agent inbox for sessions that need input, finish, or report an error.
+- **Switch between Omnix and Omux on your phone.** Open the app mode menu at the top left and choose **Omux** to pair with a Mac, open a terminal, or check the Agent inbox. In a running terminal, choose **Options → Start Omnix CLI** to run `omnix` at the Mac’s shell prompt. Install Omnix CLI on the Mac first.
 
 ## Build from source
 

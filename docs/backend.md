@@ -23,7 +23,7 @@ python3 scripts/verify_managed_notifications.py
 
 ## Omnix Control
 
-On Android or iOS, open **More → Omnix Control** to discover or pair with an existing Omux Mac host. The Mac must be reachable on your local network or over Tailscale. Account-based discovery can use the workspace session or a browser verification flow. You can also pair with a QR code or link from Mobile Access. Keep pairing links private.
+On Android or iOS, choose **Omux** from the app mode menu to discover or pair with an existing Omux Mac host. The Mac must be reachable on your local network or over Tailscale. Account-based discovery can use the workspace session or a browser verification flow. You can also pair with a QR code or link from Mobile Access. Keep pairing links private.
 
 On Android, the Agent inbox shows paired terminals that need input, finished, or reported a failure. **Watch this Mac** keeps a user-visible watch running and opens the matching terminal from a notification. With compatible Mac host and agent hooks, Android checks the receipt of a reply after reconnecting instead of automatically resending it. Failed sends preserve drafts in memory.
 

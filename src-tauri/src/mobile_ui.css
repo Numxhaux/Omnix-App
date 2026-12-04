@@ -1,12 +1,15 @@
-.phone .topbar{border-bottom:1px solid var(--line);display:grid;align-items:center;grid-template-columns:48px minmax(0,1fr) 48px;gap:4px;padding:0 8px;min-height:49px;flex:none}
-.phone .workspace-topbar{grid-template-columns:minmax(0,1fr) 48px}
-.phone .phone-workspace{justify-self:start;justify-content:flex-start;min-width:0;max-width:100%;min-height:48px;padding:0 6px;font-size:17px;font-weight:680}
+.phone .topbar{border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 8px 0 14px;min-height:52px;flex:none}
+.phone .phone-mode{min-height:44px;padding:0 9px 0 0;font-size:17px;font-weight:700}
+.phone :is(.phone-mode,.phone-workspace), .phone-mode-switcher button{touch-action:manipulation}
+.phone :is(.phone-mode,.phone-workspace) > svg:last-child{color:var(--sub);width:14px;height:14px}
+.phone .phone-context{display:flex;align-items:center;flex:none;min-width:0;padding:0 14px;color:var(--sub)}
+.phone .phone-workspace{justify-content:flex-start;min-width:0;max-width:100%;padding:0 8px;font-size:13px;font-weight:650;color:var(--sub)}
+.phone .phone-workspace > svg{flex:none}
 .phone .workspace-name{overflow:hidden;text-overflow:ellipsis}
-.phone .phone-workspace > svg{color:var(--sub);width:14px;height:14px}
-.phone .topbar .brand{justify-content:center;font-size:14px;font-weight:680;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.phone .phone-route{gap:5px;font-size:13px;font-weight:650}
+.phone .phone-route button{padding:0;width:32px}
 .phone .topbar button.icon{width:48px;min-height:48px}
-.phone .topbar .mark{width:24px;height:24px;border-radius:6px}
-.phone .phone-workspace .mark{width:30px;height:30px;border-radius:7px}
+.phone .topbar .mark{width:25px;height:25px}
 .phone .phone-profile{position:relative}
 .phone .phone-profile :is(.avatar,img){width:32px;height:32px;border-radius:50%}
 .phone .phone-profile .avatar{font-size:12px}
@@ -76,6 +79,13 @@
 :host([data-platform]) dialog { position:fixed; inset:auto 0 0; width:100%; max-width:none; max-height:calc(var(--phone-height, 100dvh) - var(--phone-safe-top) - 12px); margin:0; border-radius:17px 17px 0 0; padding:12px 14px calc(12px + var(--phone-safe-bottom)); }
 :host([data-platform]) dialog .heading button { width:44px; min-height:44px; flex:none; }
 :host([data-platform]) dialog .menu-list button { min-height:48px; }
+:host([data-platform]) dialog.phone-mode-switcher { inset:var(--origin-y) auto auto var(--origin-x); width:min(320px, calc(100% - 24px)); border-radius:14px; padding:10px; }
+.phone-mode-switcher .menu-list button { text-align:left; white-space:normal; padding:8px 10px; }
+.phone-mode-switcher .menu-list small { display:block; color:var(--sub); font-size:12px; margin-top:3px; }
+.phone-mode-switcher .menu-list svg { flex:none; }
+.phone-mode-switcher .mode-mark { display:grid; place-items:center; width:22px; height:22px; flex:none; }
+.phone-mode-switcher .mode-mark .mark { width:22px; height:22px; }
+.phone-mode-switcher .mode-mark svg { width:20px; height:20px; }
 .phone-workspace-switcher .workspace-option { display:flex; align-items:center; gap:4px; }
 .phone-workspace-switcher .menu-list button { justify-content:flex-start; text-align:left; white-space:normal; overflow-wrap:anywhere; }
 .phone-workspace-switcher button[data-action^="workspace:"] { flex:1; min-width:0; }
@@ -86,5 +96,3 @@
 .phone-workspace-switcher footer { margin-top:8px; padding-top:6px; border-top:1px solid var(--line); }
 .phone-workspace-switcher footer button { min-height:48px; }
 :host([data-platform]) #feedback { inset:75px 12px auto; width:fit-content; pointer-events:none; }
-.phone .mark { background: transparent __OMNIX_WEB_LOGO__ center / contain no-repeat; }
-.phone .mark svg { display: none; }
