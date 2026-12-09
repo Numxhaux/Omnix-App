@@ -44,6 +44,11 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name="app.omux.android.PairingScannerActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity android:name="app.omux.android.TerminalShareActivity" android:exported="true"
             android:label="Share to Omux">
             <intent-filter>

@@ -21,6 +21,7 @@ import android.text.TextUtils;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
@@ -50,13 +51,14 @@ import com.journeyapps.barcodescanner.ScanIntentResult;
 import com.journeyapps.barcodescanner.ScanOptions;
 
 import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
-import java.util.ArrayList;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -64,19 +66,29 @@ import java.util.concurrent.Executors;
 
 public final class ControlActivity extends ComponentActivity {
     private static final String LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
-    private static final java.util.concurrent.atomic.AtomicReference<String> workspaceIdentity =
+    private record WorkspaceLaunch(String context, WorkspaceSource source, Runnable revealWorkspace) {}
+    public interface WorkspaceSource { void refresh(java.util.function.Consumer<String> result); }
+    private static final java.util.concurrent.atomic.AtomicReference<WorkspaceLaunch> workspaceLaunch =
             new java.util.concurrent.atomic.AtomicReference<>();
     private static DraftKey terminalToResume;
-    private static final int BACKGROUND = 0xffffffff;
-    private static final int SURFACE = 0xfff6f8fa;
-    private static final int PRIMARY = 0xff172333;
-    private static final int SECONDARY = 0xff4e5e70;
-    private static final int RULE = 0xffdbe2ea;
-    private static final int ACTION = 0xff28496e;
+    private record Palette(int background, int surface, int text, int secondary, int outline,
+                           int action, int onAction, int avatar, int ripple) {
+        private static final Palette LIGHT = new Palette(0xffffffff, 0xfff6f8fa, 0xff172333,
+                0xff4e5e70, 0xffdbe2ea, 0xff28496e, 0xffffffff, 0xffe4ebf4, 0x2228496e);
+        private static final Palette DARK = new Palette(0xff1d2735, 0xff253344, 0xffe4edf5,
+                0xffbdcad9, 0xff41546a, 0xffcddff3, 0xff1d2735, 0xff2b4260, 0x33cddff3);
+    }
+    private Palette colors = Palette.LIGHT;
+    private boolean usesWorkspace;
+    private boolean reduceMotion;
+    private boolean refreshingWorkspace;
+    private WorkspaceSource workspaceSource;
+    private WorkspaceLaunch currentLaunch;
     private static final int TERMINAL_TEXT = 0xffe7edf4;
+    private static final int TERMINAL_BACKGROUND = 0xff172333;
 
-    private enum Panel { DEVICES, ADD_DEVICE, ACCOUNT, TERMINAL_PREFERENCES }
-    private record WorkspaceProfile(OmnixAccount.Session session, String name, String photo) {}
+    private enum Panel { DEVICES, ADD_DEVICE, ACCOUNT, NOTIFICATIONS, TERMINAL_PREFERENCES }
+    private record WorkspaceProfile(String id, OmnixAccount.Session session, String name, String photo) {}
     private Panel panel = Panel.DEVICES;
     private int terminalTextSize = 14;
     private boolean followOutput = true;
@@ -96,7 +108,6 @@ public final class ControlActivity extends ComponentActivity {
     private boolean replied;
     private String openedAttention;
     private boolean openNotificationAfterRefresh;
-    private String pushDevice;
     private boolean pushUpdating;
     private boolean pushRenewed;
 
@@ -135,6 +146,8 @@ public final class ControlActivity extends ComponentActivity {
         public void handleOnBackPressed() {
             if (panel == Panel.TERMINAL_PREFERENCES) {
                 showAccount();
+            } else if (panel == Panel.ADD_DEVICE) {
+                leaveAddDevice();
             } else if (panel != Panel.DEVICES) {
                 if (connected) showTerminals();
                 else showPairing();
@@ -147,8 +160,8 @@ public final class ControlActivity extends ComponentActivity {
     private final ActivityResultLauncher<String> localNetworkPermission = registerForActivityResult(
             new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(), granted -> {
                 if (isFinishing() || isDestroyed()) return;
-                connectionError = granted ? null : "Allow local network access in Android settings to connect to your Mac.";
-                showPairing();
+                if (granted) connect();
+                else showPairingError("Allow local network access in Android settings to connect to your Mac.");
             });
     private PairingStore store;
     private OmnixAccount account;
@@ -156,8 +169,8 @@ public final class ControlActivity extends ComponentActivity {
     private WorkspaceProfile workspaceProfile;
     private Bitmap profileBitmap;
     private ImageView profileImage;
+    private android.widget.ImageButton notificationBell;
     private List<OmnixAccount.Mac> macs = Collections.emptyList();
-    private OmnixAccount.Mac attemptedMac;
     private boolean browserPending;
     private boolean accountConnecting;
     private boolean checkingAccount;
@@ -184,6 +197,12 @@ public final class ControlActivity extends ComponentActivity {
     private List<TerminalClient.Terminal> terminals = Collections.emptyList();
 
     private LinearLayout content;
+    private LinearLayout pairingProgress;
+    private TextView pairingStatus;
+    private TextView pairingCodeLabel;
+    private TextView pairingError;
+    private Button pairingNetworkSettings;
+    private final List<View> pairingInputs = new ArrayList<>();
     private EditText linkField;
     private EditText input;
     private TextView title;
@@ -192,40 +211,77 @@ public final class ControlActivity extends ComponentActivity {
     private TerminalFrame renderedFrame;
     private ScrollView outputScroll;
     private Button send;
+    private String pairingCode;
     private LinearLayout keys;
 
-    public static void open(android.app.Activity workspace, String identity, boolean showInbox) {
-        // The exported workspace activity can only start this private screen
-        // through the native flow. Credentials never enter Intent extras.
-        workspaceIdentity.set(identity);
-        workspace.startActivity(new Intent(workspace, ControlActivity.class).putExtra("showInbox", showInbox));
+    public static void open(android.app.Activity workspace, String context, boolean showInbox,
+                            WorkspaceSource source, Runnable revealWorkspace) {
+        // The credential stays in memory and never enters the intent or saved UI state.
+        workspaceLaunch.set(new WorkspaceLaunch(context, source, revealWorkspace));
+        workspace.startActivity(new Intent(workspace, ControlActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra("showInbox", showInbox).putExtra("sharedWorkspace", true));
+        if (Build.VERSION.SDK_INT < 34) workspace.overridePendingTransition(0, 0);
     }
 
-    private static WorkspaceProfile consumeWorkspaceIdentity() {
-        String json = workspaceIdentity.getAndSet(null);
-        if (json == null || json.equals("null")) return null;
+    private static WorkspaceProfile workspaceProfile(JSONObject data) {
+        String id = data.optString("user_id");
+        if (!id.matches("[0-9a-fA-F-]{36}")) return null;
+        String bearer = data.optString("access_token");
+        long expiresAt = data.optLong("expires_at") * 1000;
+        String name = data.optString("name");
+        OmnixAccount.Session session = null;
+        if (!bearer.isEmpty() && bearer.length() <= 8192 && expiresAt > System.currentTimeMillis()) {
+            session = new OmnixAccount.Session(bearer, "", expiresAt, "", id);
+        }
+        return new WorkspaceProfile(id, session, name, data.optString("photo"));
+    }
+
+    private void applyWorkspaceContext(String json) {
+        WorkspaceProfile previous = workspaceProfile;
         try {
-            org.json.JSONObject data = new org.json.JSONObject(json);
-            String bearer = data.getString("access_token");
-            long expiresAt = data.getLong("expires_at") * 1000;
-            String id = data.getString("user_id");
-            if (bearer.isEmpty() || bearer.length() > 8192 || expiresAt <= System.currentTimeMillis()
-                    || !id.matches("[0-9a-fA-F-]{36}")) return null;
-            var session = new OmnixAccount.Session(bearer, "", expiresAt, "Signed in with Omnix", id);
-            return new WorkspaceProfile(session, data.optString("name"), data.optString("photo"));
-        } catch (JSONException error) {
-            return null;
+            JSONObject data = json == null || json.equals("null") ? new JSONObject() : new JSONObject(json);
+            String theme = data.optString("theme", getSharedPreferences("omux-display", MODE_PRIVATE)
+                    .getString("workspace-theme", "light"));
+            boolean dark = "dark".equals(theme);
+            reduceMotion = data.optBoolean("reduce_motion", reduceMotion);
+            colors = dark ? Palette.DARK : Palette.LIGHT;
+            getSharedPreferences("omux-display", MODE_PRIVATE).edit().putString("workspace-theme", dark ? "dark" : "light").apply();
+            workspaceProfile = workspaceProfile(data);
+            if (usesWorkspace) accountSession = workspaceProfile == null ? null : workspaceProfile.session();
+        } catch (JSONException ignored) {
+            workspaceProfile = null;
+            if (usesWorkspace) accountSession = null;
+        }
+        if (workspaceProfile == null || previous == null || !previous.id().equals(workspaceProfile.id())
+                || !previous.photo().equals(workspaceProfile.photo())) {
+            profileBitmap = null;
+            if (profileImage != null) profileImage.setImageDrawable(null);
+            if (workspaceProfile != null && !workspaceProfile.photo().isEmpty()) {
+                loadProfilePhoto(workspaceProfile);
+            }
         }
     }
 
     @Override
     protected void onCreate(Bundle state) {
+        usesWorkspace = getIntent().getBooleanExtra("sharedWorkspace", false);
+        currentLaunch = usesWorkspace ? workspaceLaunch.get() : null;
+        workspaceSource = currentLaunch == null ? null : currentLaunch.source();
+        applyWorkspaceContext(currentLaunch == null ? null : currentLaunch.context());
+        setTheme(colors == Palette.DARK ? com.google.android.material.R.style.Theme_MaterialComponents_NoActionBar
+                : com.google.android.material.R.style.Theme_MaterialComponents_Light_NoActionBar);
         super.onCreate(state);
+        TailscaleSession.install(this);
+        if (state == null && currentLaunch != null && !reduceMotion) {
+            ModeTransition.show(this, true, colors == Palette.DARK);
+        }
         getOnBackPressedDispatcher().addCallback(this, back);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         var systemBars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        systemBars.setAppearanceLightStatusBars(true);
-        systemBars.setAppearanceLightNavigationBars(true);
+        systemBars.setAppearanceLightStatusBars(colors == Palette.LIGHT);
+        systemBars.setAppearanceLightNavigationBars(colors == Palette.LIGHT);
+        if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
         store = new PairingStore(this);
         var preferences = getSharedPreferences("omux-display", MODE_PRIVATE);
         terminalTextSize = Math.max(11, Math.min(22, preferences.getInt("font", 14)));
@@ -235,11 +291,7 @@ public final class ControlActivity extends ComponentActivity {
         remembered = !savedPairingLink.isEmpty();
         try {
             account = new OmnixAccount(this);
-            workspaceProfile = consumeWorkspaceIdentity();
-            accountSession = workspaceProfile == null ? account.restore() : workspaceProfile.session();
-            if (workspaceProfile != null && !workspaceProfile.photo().isEmpty()) {
-                loadProfilePhoto(workspaceProfile.photo());
-            }
+            if (!usesWorkspace) accountSession = account.restore();
         } catch (IOException | JSONException error) {
             accountError = "Omnix sign-in is unavailable.";
         }
@@ -311,6 +363,7 @@ public final class ControlActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
+        if (isFinishing() && currentLaunch != null) workspaceLaunch.compareAndSet(currentLaunch, null);
         if (client != null) client.close();
         client = null;
         handler.removeCallbacksAndMessages(null);
@@ -325,13 +378,88 @@ public final class ControlActivity extends ComponentActivity {
         showTerminals();
     }
 
-    private String accountID() { return accountSession == null ? "" : accountSession.userID(); }
+    private String notificationOwner() {
+        String account = accountID();
+        if (!account.isEmpty()) return account;
+        try { return remembered ? pairingFingerprint(Pairing.parse(savedPairingLink)) : ""; }
+        catch (IllegalArgumentException invalid) { return ""; }
+    }
+
+    private void captureNotifications(List<TerminalClient.Terminal> list) {
+        if (deviceID == null) return;
+        var events = list.stream().map(terminal -> TerminalNotifications.fromTerminal(deviceID, terminal))
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toList());
+        if (TerminalNotifications.remember(this, notificationOwner(), events)) {
+            if (panel == Panel.NOTIFICATIONS) showNotifications();
+            else updateNotificationBell();
+        }
+    }
+
+    private void updateNotificationBell() {
+        if (notificationBell == null) return;
+        long unread = TerminalNotifications.history(this, notificationOwner()).stream()
+                .filter(event -> !event.read()).count();
+        notificationBell.setColorFilter(unread == 0 ? colors.secondary() : colors.action());
+        notificationBell.setContentDescription(unread == 0 ? "Omux notifications"
+                : "Omux notifications, " + unread + " unread");
+    }
+
+    private void showNotifications() {
+        panel = Panel.NOTIFICATIONS;
+        page("", "Back", () -> {
+            if (connected) goBackToTerminals();
+            else showPairing();
+        });
+        LinearLayout list = scrollingContent();
+        pageHeading(list, "Notifications", "Activity from your Omux terminals.");
+        String owner = notificationOwner();
+        List<TerminalNotifications.Event> history = TerminalNotifications.history(this, owner);
+        if (history.stream().anyMatch(event -> !event.read())) {
+            place(list, button("Mark all as read", false, () -> {
+                TerminalNotifications.markRead(this, owner, null);
+                showNotifications();
+            }), 16);
+        }
+        for (boolean read : new boolean[] { false, true }) {
+            place(list, heading(read ? "Read" : "Unread", 18), 22);
+            List<TerminalNotifications.Event> section = history.stream().filter(event -> event.read() == read).collect(java.util.stream.Collectors.toList());
+            if (section.isEmpty()) {
+                place(list, label(read ? "No read notifications." : "You’re all caught up.", 14, colors.secondary()), 8);
+            }
+            for (TerminalNotifications.Event event : section) {
+                String name = event.title().isEmpty() ? "Mac terminal" : event.title();
+                String time = android.text.format.DateUtils.getRelativeTimeSpanString(event.time()).toString();
+                place(list, deviceRow(name, event.detail() + "\n" + time, () -> {
+                    TerminalNotifications.markRead(this, owner, event.id());
+                    if (connected && event.device().equalsIgnoreCase(deviceID)) {
+                        for (TerminalClient.Terminal terminal : terminals) {
+                            if (terminal.id().equalsIgnoreCase(event.terminal())) {
+                                panel = Panel.DEVICES;
+                                openTerminal(terminal);
+                                return;
+                            }
+                        }
+                    }
+                    showNotifications();
+                    new android.app.AlertDialog.Builder(this).setTitle(name)
+                            .setMessage(event.detail()).setPositiveButton("Done", null).show();
+                }), 8);
+            }
+        }
+    }
+
+    private String accountID() {
+        if (usesWorkspace) return workspaceProfile == null ? "" : workspaceProfile.id();
+        return accountSession == null ? "" : accountSession.userID();
+    }
 
     private boolean openWatchEvent(Intent intent) {
         if (!AttentionWatch.OPEN_EVENT.equals(intent.getAction())) return false;
         AttentionWatch.Target target = AttentionWatch.target(intent.getStringExtra(AttentionWatch.WATCH_ID));
         if (target == null) return false;
         if (!accountID().isEmpty() && !target.account().equals(accountID())) return false;
+        String event = intent.getStringExtra(AttentionWatch.ATTENTION_ID);
+        if (event != null) TerminalNotifications.markRead(this, notificationOwner(), event);
         if (client != null && (!connected || !target.device().equals(deviceID))) disconnect(null);
         inbox = true;
         currentId = intent.getStringExtra(AttentionWatch.TERMINAL_ID);
@@ -357,13 +485,14 @@ public final class ControlActivity extends ComponentActivity {
         inbox = true;
         currentId = intent.getStringExtra(OmuxPush.TERMINAL);
         openedAttention = intent.getStringExtra(OmuxPush.EVENT);
+        if (openedAttention != null) TerminalNotifications.markRead(this, notificationOwner(), openedAttention);
         if (connected) {
             openNotificationAfterRefresh = true;
             scheduleRefresh(0);
         } else {
-            pushDevice = remote;
-            showPairing();
-            scheduleDiscovery(0);
+            currentId = null;
+            openedAttention = null;
+            showNotifications();
         }
         return true;
     }
@@ -451,12 +580,7 @@ public final class ControlActivity extends ComponentActivity {
         network.execute(() -> {
             String error = null;
             try {
-                var saved = account.restore();
-                if (saved == null || !session.userID().equalsIgnoreCase(saved.userID())) {
-                    error = "Verify your Omnix account in Control to receive alerts when the app is closed.";
-                } else {
-                    OmuxPush.register(this, account, session);
-                }
+                OmuxPush.register(this, account, session);
             } catch (Exception unavailable) {
                 error = "Couldn’t enable Mac activity alerts. Check your sign-in and try again.";
             }
@@ -480,27 +604,35 @@ public final class ControlActivity extends ComponentActivity {
         if (checkingAccount) content.setTag("discovery-pending");
         LinearLayout form = scrollingContent();
         pageHeading(form, "Devices", "Connect to a Mac running Omux.");
-        if (client != null) {
-            place(form, label("Connecting to " + connectingName + "…", 15, SECONDARY), 24);
-            place(form, button("Cancel", false, () -> disconnect(null)), 8);
-        } else if (accountSession == null) {
+        addPairingFeedback(form);
+        if (accountSession == null) {
             LinearLayout signIn = insetGroup();
-            signIn.addView(heading("Your Macs", 19));
-            place(signIn, label("Verify the Omnix account you use on your Mac, or pair with a link.", 15, SECONDARY), 6);
-            Button button = button(accountConnecting ? "Signing in…" : "Sign in with Omnix", true, this::signIn);
-            button.setEnabled(account != null && !accountConnecting);
-            place(signIn, button, 18);
+            boolean signedIn = workspaceProfile != null;
+            signIn.addView(heading(signedIn ? "Your Omnix account" : "Your Macs", 19));
+            if (signedIn && !workspaceProfile.name().isBlank()) {
+                place(signIn, label(workspaceProfile.name(), 15, colors.secondary()), 6);
+            }
+            place(signIn, label(signedIn
+                    ? "Mac discovery is unavailable for this session. You can still pair with a QR code."
+                    : "Sign in once in Omnix to see your Macs, or use a pairing invitation.", 15, colors.secondary()), 6);
+            if (!usesWorkspace) {
+                Button button = button("Sign in with Omnix", false, this::signIn);
+                button.setEnabled(account != null && !accountConnecting);
+                place(signIn, button, 18);
+            }
             place(form, signIn, 24);
         } else {
             LinearLayout identity = insetGroup();
             identity.addView(heading("Signed in with Omnix", 15));
-            place(identity, label("Devices available to your account", 13, SECONDARY), 3);
+            if (workspaceProfile != null && !workspaceProfile.name().isBlank()) {
+                place(identity, label(workspaceProfile.name(), 13, colors.secondary()), 3);
+            }
             place(form, identity, 16);
             place(form, heading("Your Macs", 19), 24);
-            if (!directoryChecked || checkingAccount) place(form, label("Checking for Macs…", 15, SECONDARY), 8);
-            if (verifyingAccount) place(form, button("Verify account", true, this::signIn), 8);
-            if (directoryChecked && macs.isEmpty() && !checkingAccount && !verifyingAccount) {
-                place(form, label("Open omux on a Mac signed in to this account.", 15, SECONDARY), 8);
+            if (!directoryChecked || checkingAccount) place(form, label("Checking for Macs…", 15, colors.secondary()), 8);
+            if (verifyingAccount) place(form, button(usesWorkspace ? "Back to Omnix" : "Verify account", false, this::signIn), 8);
+            if (directoryChecked && macs.isEmpty() && !checkingAccount && accountError == null) {
+                place(form, label("Enable Mobile Access on a Mac signed in to this account.", 15, colors.secondary()), 8);
             }
             if (directoryChecked && !checkingAccount) {
                 place(form, button("Refresh devices", false, () -> {
@@ -509,94 +641,145 @@ public final class ControlActivity extends ComponentActivity {
                 }), 12);
             }
             for (OmnixAccount.Mac mac : macs) {
-                place(form, deviceRow(mac.name(), "Omnix account", () -> {
-                    connectMac(mac);
-                }), 8);
+                View macRow = deviceRow(mac.name(), "Pair with this Mac", this::showAddDevice);
+                pairingInputs.add(macRow);
+                place(form, macRow, 8);
             }
         }
-        if (client == null && remembered && !savedPairingLink.isEmpty()) {
-            place(form, deviceRow("Saved device", "QR or pairing link", () -> {
-                pairingLink = savedPairingLink;
-                connect();
-            }), 16);
-        }
-        if (accountError != null) place(form, label(accountError, 14, SECONDARY), 12);
-        if (connectionError != null) {
-            place(form, label(connectionError, 14, SECONDARY), 12);
-            if (needsLocalNetworkPermission()) {
-                place(form, button("Open Android settings", false, this::openAppSettings), 8);
+        if (remembered && !savedPairingLink.isEmpty()) {
+            if (isCurrentPairing(savedPairingLink)) {
+                View savedPairing = deviceRow("Saved pairing", "Reconnect to your Mac", () -> {
+                    pairingLink = savedPairingLink;
+                    connect();
+                });
+                pairingInputs.add(savedPairing);
+                place(form, savedPairing, 16);
+            } else {
+                place(form, label("This saved pairing is from an older version. Update Omux on your Mac, then add it again.",
+                        14, colors.secondary()), 16);
             }
         }
-        Button add = button("Add device", true, this::showAddDevice);
-        add.setEnabled(client == null);
-        place(form, add, 18);
-        place(form, button("Back to Omnix", false, this::finish), 8);
-        linkField = null;
+        if (accountError != null) place(form, label(accountError, 14, colors.secondary()), 12);
+        Button addDevice = button("Add device", true, this::showAddDevice);
+        pairingInputs.add(addDevice);
+        place(form, addDevice, 18);
+        place(form, button("Back to Omnix", false, this::returnToWorkspace), 8);
+        updatePairingFeedback();
+    }
+
+    private static boolean isCurrentPairing(String link) {
+        try { return !Pairing.parse(link).invitation(); }
+        catch (IllegalArgumentException ignored) { return false; }
+    }
+
+    private void addPairingFeedback(LinearLayout form) {
+        pairingProgress = column();
+        pairingStatus = label("", 15, colors.secondary());
+        pairingStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        place(pairingProgress, pairingStatus, 0);
+        pairingCodeLabel = heading("", 28);
+        place(pairingProgress, pairingCodeLabel, 6);
+        place(pairingProgress, button("Cancel", false, () -> disconnect(null)), 8);
+        place(form, pairingProgress, 24);
+
+        pairingError = label("", 14, colors.secondary());
+        pairingError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        place(form, pairingError, 12);
+        pairingNetworkSettings = button("Open Android settings", false, this::openAppSettings);
+        place(form, pairingNetworkSettings, 8);
+    }
+
+    private void updatePairingFeedback() {
+        boolean connecting = client != null && !connected;
+        back.setEnabled(panel == Panel.ADD_DEVICE || connecting);
+        for (View control : pairingInputs) control.setEnabled(!connecting);
+        pairingError.setVisibility(connectionError == null ? View.GONE : View.VISIBLE);
+        pairingError.setText(connectionError);
+        pairingNetworkSettings.setVisibility(connectionError != null && needsLocalNetworkPermission()
+                ? View.VISIBLE : View.GONE);
+        pairingProgress.setVisibility(connecting ? View.VISIBLE : View.GONE);
+        pairingCodeLabel.setVisibility(connecting && pairingCode != null ? View.VISIBLE : View.GONE);
+        pairingCodeLabel.setText(pairingCode);
+        pairingCodeLabel.setContentDescription(pairingCode == null ? null : String.join(" ", pairingCode.split("")));
+        if (connecting) {
+            pairingStatus.setText(pairingCode == null ? "Connecting to " + connectingName + "…"
+                    : "Enter this code in Mobile Access on your Mac.");
+        }
+    }
+
+    private void showPairingError(String message) {
+        connectionError = message;
+        if (pairingProgress == null) showPairing();
+        else updatePairingFeedback();
+    }
+
+    private void leaveAddDevice() {
+        if (client != null) disconnect(null);
+        connectionError = null;
+        showPairing();
     }
 
     private void showAddDevice() {
         panel = Panel.ADD_DEVICE;
-        page("Devices", "Back", this::showPairing);
+        connectionError = null;
+        page("Devices", "Back", this::leaveAddDevice);
         LinearLayout form = scrollingContent();
-        pageHeading(form, "Add Device", "Open Mobile Access on the Mac you want to connect to.");
-        place(form, button("Scan QR code", true, this::scan), 24);
+        pageHeading(form, "Add Device", "Open Mobile Access on your Mac and create a pairing invitation.");
+        Button scan = button("Scan QR code", true, this::scan);
+        place(form, scan, 24);
         place(form, heading("Pairing link", 18), 26);
 
         linkField = field("Pairing link", true);
-        linkField.setText(pairingLink);
         linkField.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(1024)});
         linkField.setImeOptions(EditorInfo.IME_ACTION_GO);
         linkField.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_GO) return false;
-            connectFromField();
+            if (client == null) connectFromField();
             return true;
         });
         place(form, linkField, 16);
 
-        if (client == null) {
-            LinearLayout actions = new LinearLayout(this);
-            actions.addView(button("Paste link", false, this::pasteLink), new LinearLayout.LayoutParams(0, -2, 1));
-            LinearLayout.LayoutParams connect = new LinearLayout.LayoutParams(0, -2, 1);
-            connect.leftMargin = dp(8);
-            actions.addView(button("Connect", false, this::connectFromField), connect);
-            place(form, actions, 8);
-            if (remembered) {
-                place(form, button("Forget Mac", false, () -> new android.app.AlertDialog.Builder(this)
+        Button paste = button("Paste link", false, this::pasteLink);
+        Button connect = button("Connect", true, this::connectFromField);
+        pairingInputs.addAll(List.of(scan, linkField, paste, connect));
+        LinearLayout actions = new LinearLayout(this);
+        actions.addView(paste, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams connectSpace = new LinearLayout.LayoutParams(0, -2, 1);
+        connectSpace.leftMargin = dp(8);
+        actions.addView(connect, connectSpace);
+        place(form, actions, 8);
+        addPairingFeedback(form);
+
+        if (remembered) {
+            Button forget = button("Forget Mac", false, () -> new android.app.AlertDialog.Builder(this)
                     .setTitle("Forget saved Mac?")
                     .setMessage("You can pair with this Mac again from Mobile Access.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Forget", (dialog, which) -> {
-                    if (!store.forget()) {
-                        connectionError = "Couldn’t remove the saved Mac.";
+                        if (!store.forget()) {
+                            showPairingError("Couldn’t remove the saved Mac.");
+                            return;
+                        }
+                        AttentionWatch.stop(this);
+                        remembered = false;
+                        savedPairingLink = "";
+                        pairingLink = "";
+                        drafts.clear();
+                        pendingReplies.clear();
                         showAddDevice();
-                        return;
-                    }
-                    AttentionWatch.stop(this);
-                    remembered = false;
-                    savedPairingLink = "";
-                    pairingLink = "";
-                    connectionError = null;
-                    drafts.clear();
-                    pendingReplies.clear();
-                    showAddDevice();
-                }).show()), 8);
-            }
-        } else {
-            linkField.setEnabled(false);
-            place(form, button("Cancel", false, () -> disconnect(null)), 8);
+                    }).show());
+            pairingInputs.add(forget);
+            place(form, forget, 16);
         }
-
-        status = label(client != null ? "Connecting…" : connectionError, 14, SECONDARY);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        place(form, status, 12);
+        updatePairingFeedback();
         content.setFocusableInTouchMode(true);
         content.requestFocus();
     }
 
     private void scan() {
         if (client != null) return;
-        scanner.launch(new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt("Scan the QR code from omux on your Mac").setBeepEnabled(false));
+        scanner.launch(new ScanOptions().setCaptureActivity(PairingScannerActivity.class)
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false));
     }
 
     private void handleScan(ScanIntentResult result) {
@@ -606,7 +789,7 @@ public final class ControlActivity extends ComponentActivity {
             connect();
         } else if (result.getOriginalIntent() != null && result.getOriginalIntent()
                 .getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false)) {
-            status.setText("Allow camera access to scan, or paste the pairing link.");
+            showPairingError("Allow camera access to scan, or paste the pairing link.");
         }
     }
 
@@ -615,10 +798,10 @@ public final class ControlActivity extends ComponentActivity {
         ClipData clip = clipboard.getPrimaryClip();
         CharSequence value = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
         if (value == null) {
-            status.setText("Copy the pairing link from omux on your Mac first.");
+            showPairingError("Copy the pairing link from Mobile Access on your Mac first.");
         } else {
             linkField.setText(value.toString().trim());
-            status.setText("");
+            showPairingError(null);
         }
     }
 
@@ -630,22 +813,12 @@ public final class ControlActivity extends ComponentActivity {
 
     private void connect() {
         connectingName = "paired Mac";
-        connectLinks(Collections.singletonList(pairingLink), true);
-    }
-
-    private void connectLinks(List<String> links, boolean remember) {
         if (client != null || accountConnecting) return;
-        List<Pairing> candidates = new ArrayList<>();
-        for (String link : links) {
-            try {
-                candidates.add(Pairing.parse(link));
-            } catch (IllegalArgumentException ignored) {
-                // Skip an invalid route and try the next one.
-            }
-        }
-        if (candidates.isEmpty()) {
-            connectionError = "Use the pairing link shown in Mobile Access on your Mac.";
-            showPairing();
+        Pairing pairing;
+        try {
+            pairing = Pairing.parse(pairingLink);
+        } catch (IllegalArgumentException error) {
+            showPairingError(error.getMessage());
             return;
         }
         if (needsLocalNetworkPermission()) {
@@ -653,7 +826,7 @@ public final class ControlActivity extends ComponentActivity {
             return;
         }
         connectionError = null;
-        connectCandidate(candidates, 0, remember, remember ? null : attemptedMac.id());
+        connectCandidate(List.of(pairing), 0, true, null);
     }
 
     private boolean needsLocalNetworkPermission() {
@@ -668,29 +841,37 @@ public final class ControlActivity extends ComponentActivity {
     }
 
     private void connectCandidate(List<Pairing> candidates, int index, boolean remember, String selectedDevice) {
-        String requestedLink = pairingLink;
         TerminalClient attempt = new TerminalClient();
+        pairingCode = null;
         client = attempt;
-        showPairing();
+        if (pairingProgress == null) showPairing();
+        else updatePairingFeedback();
         network.execute(() -> {
             try {
-                attempt.connect(candidates.get(index));
+                Pairing credential = attempt.connect(candidates.get(index), code -> runOnUiThread(() -> {
+                    if (client != attempt || isFinishing()) return;
+                    pairingCode = code;
+                    if (pairingProgress != null) updatePairingFeedback();
+                }));
                 List<TerminalClient.Terminal> list = attempt.sessions();
                 runOnUiThread(() -> {
                     if (client != attempt) return;
-                    if (remember && !requestedLink.isEmpty()) {
-                        if (store.save(requestedLink)) {
-                            savedPairingLink = requestedLink;
+                    if (remember) {
+                        pairingLink = credential.link();
+                        if (store.save(pairingLink)) {
+                            savedPairingLink = pairingLink;
                             remembered = true;
                         } else {
                             android.widget.Toast.makeText(this, "This pairing could not be saved.", android.widget.Toast.LENGTH_LONG).show();
                         }
                     }
+                    pairingCode = null;
                     terminals = list;
-                    deviceID = selectedDevice == null ? pairingFingerprint(candidates.get(index)) : selectedDevice;
-                    connectedRoutes = List.copyOf(candidates);
+                    deviceID = selectedDevice == null ? pairingFingerprint(credential) : selectedDevice;
+                    connectedRoutes = List.of(credential);
                     connected = true;
                     accountConnection = !remember;
+                    captureNotifications(list);
                     openSelectedOrList();
                     scheduleRefresh(0);
                 });
@@ -701,9 +882,9 @@ public final class ControlActivity extends ComponentActivity {
                     if (index + 1 < candidates.size()) {
                         connectCandidate(candidates, index + 1, remember, selectedDevice);
                     } else {
-                        disconnect(remember
-                                ? "Couldn’t connect. Check the network and pair again from Mobile Access."
-                                : "Can’t reach this Mac. Check Tailscale or connect to the same Wi-Fi.");
+                        disconnect(pairingCode != null
+                                ? "Pairing didn’t finish. Create a new invitation in Mobile Access and try again."
+                                : "Couldn’t connect to your Mac. Keep Mobile Access open and use the same Wi-Fi or Tailscale.");
                     }
                 });
             }
@@ -712,27 +893,38 @@ public final class ControlActivity extends ComponentActivity {
 
     private void showAccount() {
         panel = Panel.ACCOUNT;
-        page("Omnix Control", "Back", connected ? this::showTerminals : this::showPairing);
+        page("", "Back", connected ? this::showTerminals : this::showPairing);
         LinearLayout form = scrollingContent();
         pageHeading(form, "Account", "Manage your Omnix sign-in and remote access.");
-        if (accountSession == null) {
-            Button button = button(accountConnecting ? "Signing in…" : "Sign in with Omnix", true, this::signIn);
-            button.setEnabled(!accountConnecting && client == null && account != null);
+        if (accountSession == null && workspaceProfile == null) {
+            Button button = button(usesWorkspace ? "Back to Omnix" : accountConnecting ? "Signing in…" : "Sign in with Omnix", true, this::signIn);
+            button.setEnabled(usesWorkspace || !accountConnecting && client == null && account != null);
             place(form, button, 24);
         } else {
             LinearLayout identity = insetGroup();
             identity.addView(heading("Omnix account", 18));
-            place(identity, label(accountSession.email(), 15, SECONDARY), 6);
-            if (verifyingAccount || (OmuxPush.configured(this) && accountSession.refresh().isEmpty())) {
+            String name = workspaceProfile != null ? workspaceProfile.name() : accountSession.email();
+            place(identity, label(name.isBlank() ? "Signed in to Omnix" : name, 15, colors.secondary()), 6);
+            if (usesWorkspace) {
+                place(identity, button("Manage in Omnix", false, this::returnToWorkspace), 12);
+            } else if (verifyingAccount) {
                 place(identity, button("Verify account", true, this::signIn), 12);
             }
             place(form, identity, 24);
         }
-        if (accountError != null) place(form, label(accountError, 14, SECONDARY), 12);
+        if (accountError != null) place(form, label(accountError, 14, colors.secondary()), 12);
         place(form, heading("Remote access", 18), 24);
         place(form, button("Open Tailscale", false, this::openTailscale), 8);
-        place(form, button("Terminal preferences", false, this::showTerminalPreferences), 8);
-        if (accountSession != null && !accountSession.refresh().isEmpty()) {
+        Switch followTailscale = new Switch(this);
+        followTailscale.setText("Connect Tailscale while the app is open");
+        followTailscale.setMinHeight(dp(48));
+        followTailscale.setChecked(TailscaleSession.enabled(this));
+        followTailscale.setOnCheckedChangeListener((button, checked) -> TailscaleSession.setEnabled(this, checked));
+        place(form, followTailscale, 12);
+        place(form, label("Omnix disconnects Tailscale in the background if it started the connection.",
+                14, colors.secondary()), 4);
+        place(form, button("Terminal preferences", false, this::showTerminalPreferences), 16);
+        if (!usesWorkspace && accountSession != null && !accountSession.refresh().isEmpty()) {
             Button signOut = button("Sign out", false, this::signOut);
             signOut.setEnabled(!accountConnecting && !pushUpdating);
             place(form, signOut, 24);
@@ -785,6 +977,7 @@ public final class ControlActivity extends ComponentActivity {
     }
 
     private void signIn() {
+        if (usesWorkspace) { returnToWorkspace(); return; }
         if (account == null || accountConnecting || browserPending) return;
         String chrome = "com.android.chrome";
         if (!CustomTabsClient.isAuthTabSupported(this, chrome)) {
@@ -821,7 +1014,6 @@ public final class ControlActivity extends ComponentActivity {
                     directoryChecked = false;
                     accountConnecting = false;
                     verifyingAccount = false;
-                    attemptedMac = null;
                     macs = Collections.emptyList();
                     showPairing();
                     scheduleDiscovery(0);
@@ -855,7 +1047,6 @@ public final class ControlActivity extends ComponentActivity {
         pendingReplies.clear();
         drafts.clear();
         macs = Collections.emptyList();
-        attemptedMac = null;
         accountError = null;
         verifyingAccount = false;
         store.forget();
@@ -881,6 +1072,10 @@ public final class ControlActivity extends ComponentActivity {
     private void discoverDevices() {
         OmnixAccount.Session session = accountSession;
         if (session == null || !active || client != null || checkingAccount || accountConnecting) return;
+        if (usesWorkspace && session.expiresAt() <= System.currentTimeMillis() && workspaceSource != null) {
+            refreshWorkspace();
+            return;
+        }
         checkingAccount = true;
         network.execute(() -> {
             OmnixAccount.Session current = session;
@@ -888,14 +1083,15 @@ public final class ControlActivity extends ComponentActivity {
             String errorMessage = null;
             boolean reauthorize = false;
             try {
-                if (session.expiresAt() - System.currentTimeMillis() <= 60_000) {
-                    if (session.refresh().isEmpty()) throw new OmnixAccount.ResponseError(401);
+                if (!usesWorkspace && session.expiresAt() - System.currentTimeMillis() <= 60_000) {
                     current = account.refresh(session);
                 }
                 devices = account.devices(current);
             } catch (OmnixAccount.ResponseError error) {
-                reauthorize = error.status == 400 || error.status == 401 || error.status == 403;
-                errorMessage = reauthorize ? "Account access needs to be verified again."
+                reauthorize = error.status == 401 || error.status == 403;
+                errorMessage = reauthorize ? (usesWorkspace
+                        ? "Open Omnix to refresh your account connection."
+                        : "Account access needs to be verified again.")
                         : "Couldn’t check your devices. Your sign-in is saved.";
             } catch (IOException | JSONException error) {
                 errorMessage = "Couldn’t check your devices. Your sign-in is saved.";
@@ -933,20 +1129,6 @@ public final class ControlActivity extends ComponentActivity {
                     changed |= !macs.equals(available);
                     macs = available;
                 }
-                if (pushDevice != null && found != null) {
-                    String requested = pushDevice;
-                    pushDevice = null;
-                    for (OmnixAccount.Mac mac : macs) {
-                        if (mac.id().equalsIgnoreCase(requested)) {
-                            connectMac(mac);
-                            return;
-                        }
-                    }
-                    currentId = null;
-                    openedAttention = null;
-                    connectionError = "The Mac for this alert is offline. Select a Mac to see its activity.";
-                    changed = true;
-                }
                 if (active && client == null && panel == Panel.DEVICES && (waitingLabelShown || changed)) {
                     showPairing();
                 }
@@ -955,13 +1137,24 @@ public final class ControlActivity extends ComponentActivity {
         });
     }
 
-    private void connectMac(OmnixAccount.Mac mac) {
-        connectingName = mac.name();
-        attemptedMac = mac;
-        connectLinks(mac.links(), false);
+    private void refreshWorkspace() {
+        if (refreshingWorkspace || workspaceSource == null) return;
+        refreshingWorkspace = true;
+        workspaceSource.refresh(json -> {
+            refreshingWorkspace = false;
+            if (isFinishing() || isDestroyed()) return;
+            applyWorkspaceContext(json);
+            macs = Collections.emptyList();
+            directoryChecked = false;
+            verifyingAccount = false;
+            accountError = null;
+            if (panel == Panel.DEVICES && client == null) showPairing();
+            scheduleDiscovery(0);
+        });
     }
 
     private void disconnect(String error) {
+        boolean inPairingForm = !connected && pairingProgress != null;
         closeBrowserPreview();
         handler.removeCallbacks(refresh);
         if (client != null) client.close();
@@ -977,10 +1170,13 @@ public final class ControlActivity extends ComponentActivity {
         connectedRoutes = Collections.emptyList();
         replyAttention = null;
         openedAttention = null;
-        pushDevice = null;
         openNotificationAfterRefresh = false;
-        connectionError = error;
-        showPairing();
+        pairingCode = null;
+        if (inPairingForm) showPairingError(error);
+        else {
+            connectionError = error;
+            showPairing();
+        }
         scheduleDiscovery(8000);
     }
 
@@ -1032,6 +1228,7 @@ public final class ControlActivity extends ComponentActivity {
                     if (client != attempt) return;
                     boolean changed = !terminals.equals(list);
                     terminals = list;
+                    captureNotifications(list);
                     refreshing = false;
                     if (openNotificationAfterRefresh && java.util.Objects.equals(currentId, selectedId)) {
                         openNotificationAfterRefresh = false;
@@ -1040,7 +1237,7 @@ public final class ControlActivity extends ComponentActivity {
                         if (currentId == null && changed && panel == Panel.DEVICES) showTerminals();
                         if (currentId != null && currentId.equals(selectedId) && panel == Panel.DEVICES) {
                             var terminal = selectedTerminal();
-                            if (terminal != null && (!terminal.codexAction().isEmpty() || !nativeAction.isEmpty())
+                            if (terminal != null && (terminal.requiresMacReview() || !terminal.codexAction().isEmpty() || !nativeAction.isEmpty())
                                     && (!nativeAction.equals(terminal.codexAction())
                                         || !java.util.Objects.equals(replyAttention,
                                             terminal.attentionId().isEmpty() ? null : terminal.attentionId()))) {
@@ -1080,13 +1277,13 @@ public final class ControlActivity extends ComponentActivity {
             }
         }
         if (sharedAttachment != null) {
-            place(list, label("Choose a terminal for the shared file.", 15, PRIMARY), 12);
+            place(list, label("Choose a terminal for the shared file.", 15, colors.text()), 12);
             place(list, button("Cancel attachment", false, () -> {
                 clearSharedAttachment();
                 showTerminals();
             }), 8);
         }
-        place(list, button("Phone previews", false, this::choosePreview), 12);
+        if (client != null && !client.isViewOnly()) place(list, button("Phone previews", false, this::choosePreview), 12);
         LinearLayout results = column();
         if (!inbox && terminals.size() > 1) {
             EditText search = field("Find a terminal", false);
@@ -1112,7 +1309,7 @@ public final class ControlActivity extends ComponentActivity {
     private void populateTerminals(LinearLayout list) {
         list.removeAllViews();
         if (terminals.isEmpty() && !inbox) {
-            TextView empty = label("Open a terminal in omux on your Mac.", 16, SECONDARY);
+            TextView empty = label("Open a terminal in omux on your Mac.", 16, colors.secondary());
             place(list, empty, 24);
         }
         String query = terminalQuery.trim().toLowerCase(java.util.Locale.ROOT);
@@ -1126,28 +1323,29 @@ public final class ControlActivity extends ComponentActivity {
                     && !item.directory().toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
             LinearLayout row = column();
             row.setPadding(dp(16), dp(14), dp(16), dp(14));
-            row.setBackground(background(SURFACE, 12, true));
+            row.setBackground(background(colors.surface(), 12, true));
             row.setFocusable(true);
             row.setOnClickListener(view -> {
                 if (sharedAttachment == null) openTerminal(item);
-                else confirmSharedAttachment(item);
+                else if (canWrite(item) && item.running() && item.supportsAttachments()) confirmSharedAttachment(item);
+                else pushToast("This terminal can’t receive attachments.");
             });
-            TextView name = label(item.title(), 17, PRIMARY);
+            TextView name = label(item.title(), 17, colors.text());
             name.setMaxLines(1);
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setTypeface(null, Typeface.BOLD);
             row.addView(name);
-            TextView directory = label(item.directory(), 13, SECONDARY);
+            TextView directory = label(item.directory(), 13, colors.secondary());
             directory.setMaxLines(1);
             directory.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             directory.setTypeface(Typeface.MONOSPACE);
             place(row, directory, 4);
-            place(row, label(item.status(), 12, SECONDARY), 6);
+            place(row, label(item.status(), 12, colors.secondary()), 6);
             place(list, row, 10);
         }
         if (list.getChildCount() == 0) {
             place(list, label(inbox ? "No agent updates on this Mac." : "No matching terminals.",
-                    15, SECONDARY), 16);
+                    15, colors.secondary()), 16);
         }
     }
 
@@ -1158,7 +1356,7 @@ public final class ControlActivity extends ComponentActivity {
         LinearLayout context = new LinearLayout(this);
         context.setGravity(Gravity.CENTER_VERTICAL);
         context.setPadding(dp(14), 0, dp(12), 0);
-        TextView path = label(terminal == null ? "" : terminal.directory(), 12, SECONDARY);
+        TextView path = label(terminal == null ? "" : terminal.directory(), 12, colors.secondary());
         path.setTypeface(Typeface.MONOSPACE);
         path.setMaxLines(1);
         path.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -1171,7 +1369,7 @@ public final class ControlActivity extends ComponentActivity {
 
         outputScroll = new ScrollView(this);
         outputScroll.setFillViewport(true);
-        outputScroll.setBackgroundColor(PRIMARY);
+        outputScroll.setBackgroundColor(TERMINAL_BACKGROUND);
         content.addView(outputScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         HorizontalScrollView horizontal = new HorizontalScrollView(this);
         outputScroll.addView(horizontal);
@@ -1187,7 +1385,7 @@ public final class ControlActivity extends ComponentActivity {
         LinearLayout composer = column();
         composer.setPadding(dp(12), dp(8), dp(12), dp(12));
         content.addView(composer);
-        status = label("", 13, SECONDARY);
+        status = label("", 13, colors.secondary());
         status.setVisibility(View.GONE);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         composer.addView(status);
@@ -1195,10 +1393,14 @@ public final class ControlActivity extends ComponentActivity {
         toolbar.setHorizontalScrollBarEnabled(false);
         keys = new LinearLayout(this);
         toolbar.addView(keys);
-        if (!nativeAction.isEmpty()) {
+        if (client != null && client.isViewOnly()) {
+            place(composer, label("View-only access", 14, colors.secondary()), 4);
+        } else if (requiresMac(terminal)) {
+            place(composer, label("Review this request in Omux on your Mac.", 14, colors.secondary()), 4);
+        } else if (!nativeAction.isEmpty()) {
             var guidance = label("question".equals(nativeAction)
                     ? "Open queued questions, then review Codex’s choices in the terminal."
-                    : "Review the request in Codex. Use the arrow keys and Return to choose.", 14, SECONDARY);
+                    : "Review the request in Codex. Use the arrow keys and Return to choose.", 14, colors.secondary());
             place(composer, guidance, 4);
         }
         if ("question".equals(nativeAction)) key("Queued questions", "\u001b[1;2D");
@@ -1213,6 +1415,7 @@ public final class ControlActivity extends ComponentActivity {
         key("Right", "\u001b[C");
         key("Ctrl-L", "\u000c");
         composer.addView(toolbar);
+        toolbar.setVisibility(canWrite(terminal) ? View.VISIBLE : View.GONE);
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1230,7 +1433,8 @@ public final class ControlActivity extends ComponentActivity {
         });
         input.setImeOptions(EditorInfo.IME_ACTION_SEND);
         input.setOnEditorActionListener((view, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_SEND) return false;
+            if (action != EditorInfo.IME_ACTION_SEND &&
+                    (event == null || event.getKeyCode() != KeyEvent.KEYCODE_ENTER || event.getAction() != KeyEvent.ACTION_DOWN)) return false;
             sendCommand();
             return true;
         });
@@ -1240,7 +1444,7 @@ public final class ControlActivity extends ComponentActivity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
         params.leftMargin = dp(8);
         row.addView(send, params);
-        if (!nativeAction.isEmpty() && !"question".equals(nativeAction)) row.setVisibility(View.GONE);
+        if (!canWrite(terminal) || (!nativeAction.isEmpty() && !"question".equals(nativeAction))) row.setVisibility(View.GONE);
         place(composer, row, 8);
         content.setFocusableInTouchMode(true);
         content.requestFocus();
@@ -1252,15 +1456,24 @@ public final class ControlActivity extends ComponentActivity {
         if (terminal == null) {
             output.setText("Terminal closed.");
             renderedFrame = null;
+        } else if (requiresMac(terminal)) {
+            output.setText("Review this permission or sign-in request on your Mac.");
+            renderedFrame = null;
         } else {
             title.setText(terminal.title());
             if (screen != null && !screen.equals(renderedFrame)) {
                 boolean follow = followOutput && !outputScroll.canScrollVertically(1);
                 renderedFrame = screen;
                 output.setTextColor(screen.foreground() == 0 ? TERMINAL_TEXT : screen.foreground());
-                outputScroll.setBackgroundColor(screen.background() == 0 ? PRIMARY : screen.background());
+                outputScroll.setBackgroundColor(screen.background() == 0 ? TERMINAL_BACKGROUND : screen.background());
                 output.setText(screen.styledText());
-                if (follow) outputScroll.post(() -> outputScroll.smoothScrollTo(0, output.getHeight()));
+                if (follow) {
+                    ScrollView scroll = outputScroll;
+                    TextView currentOutput = output;
+                    scroll.post(() -> {
+                        if (scroll.isAttachedToWindow()) scroll.scrollTo(scroll.getScrollX(), currentOutput.getHeight());
+                    });
+                }
             }
         }
         boolean running = terminal != null && terminal.running();
@@ -1271,11 +1484,19 @@ public final class ControlActivity extends ComponentActivity {
         }
         if (!running) showInputStatus(terminal == null ? "This terminal is no longer available." : "Shell exited.");
         boolean waitingForReceipt = terminal != null && pendingReplies.containsKey(draftKey(terminal.id()));
-        send.setEnabled(running && !sending && promptAvailable && !waitingForReceipt);
-        input.setEnabled(running && promptAvailable && !waitingForReceipt);
+        send.setEnabled(canWrite(terminal) && running && !sending && promptAvailable && !waitingForReceipt);
+        input.setEnabled(canWrite(terminal) && running && promptAvailable && !waitingForReceipt);
         for (int index = 0; index < keys.getChildCount(); index++) {
-            keys.getChildAt(index).setEnabled(running && !sending && promptAvailable && !waitingForReceipt);
+            keys.getChildAt(index).setEnabled(canWrite(terminal) && running && !sending && promptAvailable && !waitingForReceipt);
         }
+    }
+
+    private boolean canWrite(TerminalClient.Terminal terminal) {
+        return client != null && !client.isViewOnly() && terminal != null && !requiresMac(terminal);
+    }
+
+    private static boolean requiresMac(TerminalClient.Terminal terminal) {
+        return terminal != null && (terminal.requiresMacReview() || "permission".equals(terminal.codexAction()) || "auth".equals(terminal.codexAction()));
     }
 
     private void showInputStatus(String message) {
@@ -1306,7 +1527,7 @@ public final class ControlActivity extends ComponentActivity {
     private void submit(String value, String draft) {
         TerminalClient attempt = client;
         TerminalClient.Terminal terminal = selectedTerminal();
-        if (attempt == null || terminal == null || !terminal.running() || sending) return;
+        if (attempt == null || !canWrite(terminal) || !terminal.running() || sending) return;
         if (replyAttention != null && !replyAttention.equals(terminal.attentionId())) return;
         DraftKey key = draftKey(terminal.id());
         if (pendingReplies.containsKey(key)) return;
@@ -1411,8 +1632,12 @@ public final class ControlActivity extends ComponentActivity {
     private void page(String heading, String action, Runnable perform) {
         back.setEnabled(panel != Panel.DEVICES || (connected ? currentId != null : client != null));
         profileImage = null;
+        notificationBell = null;
+        pairingProgress = null;
+        pairingInputs.clear();
+        linkField = null;
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BACKGROUND);
+        root.setBackgroundColor(colors.background());
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars()
@@ -1425,16 +1650,20 @@ public final class ControlActivity extends ComponentActivity {
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(16), dp(8), dp(12), dp(8));
+        bar.setPadding(dp(14), 0, dp(8), 0);
         Button mode = button("Omux", false, () -> {});
         mode.setContentDescription("Switch app mode, Omux selected");
         mode.setBackground(background(Color.TRANSPARENT, 8, true));
         mode.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_omux_mark, 0, R.drawable.ic_chevron_down, 0);
+        mode.setTextSize(17);
+        mode.setTypeface(null, Typeface.BOLD);
+        mode.getCompoundDrawablesRelative()[0].mutate().setTint(colors.text());
+        mode.getCompoundDrawablesRelative()[2].mutate().setTint(colors.secondary());
         mode.setCompoundDrawablePadding(dp(6));
         mode.setPadding(0, 0, dp(4), 0);
         mode.setOnClickListener(this::showModeSwitcher);
         bar.addView(mode);
-        title = label(heading, 20, PRIMARY);
+        title = label(heading, 20, colors.text());
         title.setTypeface(null, Typeface.BOLD);
         title.setMaxLines(1);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -1444,8 +1673,19 @@ public final class ControlActivity extends ComponentActivity {
         titleSpace.rightMargin = dp(8);
         bar.addView(title, titleSpace);
         if (action != null) bar.addView(button(action, false, perform));
-        if (panel == Panel.DEVICES && heading.isEmpty()) bar.addView(accountAvatar());
-        content.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        boolean modeHome = panel == Panel.DEVICES && currentId == null;
+        if (modeHome) {
+            notificationBell = new android.widget.ImageButton(this);
+            notificationBell.setImageResource(R.drawable.ic_terminal_notifications);
+            notificationBell.setBackground(background(Color.TRANSPARENT, 24, true));
+            notificationBell.setTooltipText("Omux notifications");
+            notificationBell.setOnClickListener(view -> showNotifications());
+            bar.addView(notificationBell, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            updateNotificationBell();
+        }
+        if (action == null || modeHome) bar.addView(accountAvatar());
+        // Omnix counts the divider within its 52 dp header.
+        content.addView(bar, new LinearLayout.LayoutParams(-1, dp(52) - dp(1)));
         divider(content);
         setContentView(root);
         root.requestApplyInsets();
@@ -1459,16 +1699,16 @@ public final class ControlActivity extends ComponentActivity {
         button.setOnClickListener(view -> showAccount());
         button.setBackground(background(Color.TRANSPARENT, 24, true));
         FrameLayout circle = new FrameLayout(this);
-        circle.setBackground(background(0xffe4ebf4, 18, false));
+        circle.setBackground(background(colors.avatar(), 16, false));
         circle.setClipToOutline(true);
-        button.addView(circle, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
-        boolean hasProfile = workspaceProfile != null && accountID().equals(workspaceProfile.session().userID());
+        button.addView(circle, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
+        boolean hasProfile = workspaceProfile != null && accountID().equals(workspaceProfile.id());
         String name = hasProfile ? workspaceProfile.name() : accountSession == null ? "" : accountSession.email();
         StringBuilder initials = new StringBuilder();
         for (String word : name.trim().split("\\s+", 3)) {
             if (!word.isEmpty() && initials.length() < 2) initials.appendCodePoint(word.codePointAt(0));
         }
-        TextView fallback = label(initials.length() == 0 ? "O" : initials.toString().toUpperCase(java.util.Locale.getDefault()), 13, ACTION);
+        TextView fallback = label(initials.length() == 0 ? "O" : initials.toString().toUpperCase(java.util.Locale.getDefault()), 13, colors.action());
         fallback.setGravity(Gravity.CENTER);
         fallback.setTypeface(null, Typeface.BOLD);
         circle.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
@@ -1479,7 +1719,8 @@ public final class ControlActivity extends ComponentActivity {
         return button;
     }
 
-    private void loadProfilePhoto(String source) {
+    private void loadProfilePhoto(WorkspaceProfile profile) {
+        String source = profile.photo();
         if (source.length() > 1_000_000) return;
         java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
@@ -1514,27 +1755,47 @@ public final class ControlActivity extends ComponentActivity {
                 return null;
             }
         }).thenAccept(bitmap -> runOnUiThread(() -> {
-            if (isDestroyed() || workspaceProfile == null || !accountID().equals(workspaceProfile.session().userID())) return;
+            if (isFinishing() || isDestroyed() || workspaceProfile == null || !accountID().equals(profile.id())
+                    || !workspaceProfile.photo().equals(source)) return;
             profileBitmap = bitmap;
             if (profileImage != null) profileImage.setImageBitmap(bitmap);
         }));
     }
 
+    private void returnToWorkspace() {
+        if (currentLaunch != null) {
+            if (!reduceMotion) currentLaunch.revealWorkspace().run();
+        } else if (isTaskRoot()) {
+            Intent workspace = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (workspace != null) startActivity(workspace.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        }
+        if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+        finish();
+        if (Build.VERSION.SDK_INT < 34) overridePendingTransition(0, 0);
+    }
+
     private void showModeSwitcher(View anchor) {
-        PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 1, 0, "Omnix").setOnMenuItemClickListener(item -> {
+        showModeMenu(anchor, true, colors == Palette.DARK, () -> {
             terminalToResume = currentId != null && selectedTerminal() != null && !accountConnection
                     ? draftKey(currentId) : null;
-            if (isTaskRoot()) {
-                Intent workspace = getPackageManager().getLaunchIntentForPackage(getPackageName());
-                if (workspace != null) startActivity(workspace);
-            }
-            finish();
-            return true;
+            returnToWorkspace();
         });
+    }
+
+    public static void showModeMenu(View anchor, boolean omuxSelected, boolean dark, Runnable switchMode) {
+        int theme = dark ? com.google.android.material.R.style.Theme_MaterialComponents_NoActionBar
+                : com.google.android.material.R.style.Theme_MaterialComponents_Light_NoActionBar;
+        var context = new android.view.ContextThemeWrapper(anchor.getContext(), theme);
+        PopupMenu menu = new PopupMenu(context, anchor, Gravity.START);
+        int selected = omuxSelected ? 2 : 1;
+        menu.getMenu().add(0, 1, 0, "Omnix");
         menu.getMenu().add(0, 2, 1, "Omux");
         menu.getMenu().setGroupCheckable(0, true, true);
-        menu.getMenu().findItem(2).setChecked(true);
+        menu.getMenu().findItem(selected).setChecked(true);
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() != selected) switchMode.run();
+            return true;
+        });
         menu.show();
     }
 
@@ -1580,7 +1841,7 @@ public final class ControlActivity extends ComponentActivity {
     }
 
     private boolean canStartOmnixCli(TerminalClient.Terminal terminal) {
-        return terminal != null && terminal.running() && !sending && replyAttention == null
+        return canWrite(terminal) && terminal.running() && !sending && replyAttention == null
                 && nativeAction.isEmpty() && !"working".equals(terminal.activity())
                 && !"blocked".equals(terminal.activity()) && !pendingReplies.containsKey(draftKey(terminal.id()));
     }
@@ -1746,11 +2007,11 @@ public final class ControlActivity extends ComponentActivity {
         TextView heading = heading(title, 28);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         container.addView(heading);
-        if (details != null) place(container, label(details, 15, SECONDARY), 6);
+        if (details != null) place(container, label(details, 15, colors.secondary()), 6);
     }
 
     private TextView heading(String text, int size) {
-        TextView heading = label(text, size, PRIMARY);
+        TextView heading = label(text, size, colors.text());
         heading.setTypeface(null, Typeface.BOLD);
         return heading;
     }
@@ -1758,7 +2019,7 @@ public final class ControlActivity extends ComponentActivity {
     private LinearLayout insetGroup() {
         LinearLayout group = column();
         group.setPadding(dp(16), dp(16), dp(16), dp(16));
-        group.setBackground(background(SURFACE, 14, false));
+        group.setBackground(background(colors.surface(), 14, false));
         return group;
     }
 
@@ -1766,11 +2027,12 @@ public final class ControlActivity extends ComponentActivity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(12), dp(14), dp(12));
-        row.setBackground(background(SURFACE, 12, true));
+        row.setBackground(background(colors.surface(), 12, true));
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_desktop);
+        icon.setImageTintList(ColorStateList.valueOf(colors.action()));
         icon.setPadding(dp(9), dp(9), dp(9), dp(9));
-        icon.setBackground(background(BACKGROUND, 8, false));
+        icon.setBackground(background(colors.background(), 8, false));
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
         LinearLayout text = column();
@@ -1778,7 +2040,7 @@ public final class ControlActivity extends ComponentActivity {
         textParams.leftMargin = dp(12);
         row.addView(text, textParams);
         text.addView(heading(name, 17));
-        place(text, label(detail, 13, SECONDARY), 3);
+        place(text, label(detail, 13, colors.secondary()), 3);
         row.setFocusable(true);
         row.setOnClickListener(view -> select.run());
         return row;
@@ -1790,13 +2052,12 @@ public final class ControlActivity extends ComponentActivity {
         field.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD
                 : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         field.setHint(hint);
-        field.setContentDescription(hint);
-        field.setTextColor(PRIMARY);
-        field.setHintTextColor(SECONDARY);
+        field.setTextColor(colors.text());
+        field.setHintTextColor(colors.secondary());
         field.setTextSize(15);
         field.setMinHeight(dp(48));
         field.setPadding(dp(12), dp(8), dp(12), dp(8));
-        field.setBackground(background(SURFACE, 8, false));
+        field.setBackground(background(colors.surface(), 8, false));
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         return field;
     }
@@ -1807,14 +2068,14 @@ public final class ControlActivity extends ComponentActivity {
         button.setAllCaps(false);
         button.setTextSize(14);
         button.setTextColor(new ColorStateList(new int[][] {new int[] {-android.R.attr.state_enabled}, new int[0]},
-                new int[] {primary ? 0xff6b6b6b : 0xff888888, primary ? BACKGROUND : PRIMARY}));
+                new int[] {colors.secondary(), primary ? colors.onAction() : colors.text()}));
         button.setMinWidth(0);
-        button.setMinimumWidth(0);
+        button.setMinimumWidth(dp(48));
         button.setMinHeight(dp(48));
         button.setMinimumHeight(dp(48));
         button.setPadding(dp(12), 0, dp(12), 0);
         button.setStateListAnimator(null);
-        button.setBackground(background(primary ? ACTION : SURFACE, 8, true));
+        button.setBackground(background(primary ? colors.action() : colors.surface(), 8, true));
         button.setOnClickListener(view -> action.run());
         return button;
     }
@@ -1824,12 +2085,12 @@ public final class ControlActivity extends ComponentActivity {
         shape.setColor(color);
         shape.setCornerRadius(dp(corner));
         return interactive ? new RippleDrawable(ColorStateList.valueOf(
-                color == ACTION ? 0x33ffffff : 0x2228496e), shape, null) : shape;
+                colors.ripple()), shape, null) : shape;
     }
 
     private void divider(LinearLayout parent) {
         View divider = new View(this);
-        divider.setBackgroundColor(RULE);
+        divider.setBackgroundColor(colors.outline());
         parent.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
     }
 

@@ -91,6 +91,9 @@ public final class OmuxPush extends FirebaseMessagingService {
             default -> null;
         };
         if (title == null) return;
+        String detail = TerminalNotifications.reason(status, data.getOrDefault("codexAction", ""), false);
+        TerminalNotifications.remember(this, owner, java.util.List.of(new TerminalNotifications.Event(
+                event, device, terminal, "", detail, System.currentTimeMillis(), false)));
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled()) return;
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Mac activity", NotificationManager.IMPORTANCE_HIGH));
@@ -102,7 +105,8 @@ public final class OmuxPush extends FirebaseMessagingService {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         manager.notify(event, 1, new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_more)
-                .setContentTitle(title).setContentText("Open Omnix to view the session.")
+                .setContentTitle(title).setContentText(detail)
+                .setStyle(new Notification.BigTextStyle().bigText(detail))
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(open).build());
     }
 

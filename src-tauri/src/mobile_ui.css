@@ -9,7 +9,7 @@
 .phone .phone-workspace > svg{flex:none}
 .phone .workspace-name{overflow:hidden;text-overflow:ellipsis}
 .phone .phone-route{gap:5px;font-size:13px;font-weight:650}
-.phone .phone-route button{padding:0;width:32px}
+.phone .phone-route button{padding:0;width:44px;flex:none}
 .phone .topbar button.icon{width:48px;min-height:48px}
 .phone .topbar .mark{width:25px;height:25px}
 .phone .phone-profile{position:relative}
@@ -23,6 +23,7 @@
 .phone .heading p{max-width:32ch}
 .phone button:not(.record-row){min-height:44px}
 .phone .segments,.phone .tabs{padding-bottom:8px}
+.phone .segments{flex-wrap:wrap}
 .phone .segments button,.phone .tabs button{font-size:12px}
 .phone .record-row{min-height:52px;padding:7px 12px}
 .phone .navtab{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);padding:1px 8px 0;gap:2px;flex:none;background:var(--paper)}
@@ -52,11 +53,11 @@
 .phone .offline-cache { margin:0; padding:6px 17px; background:var(--blue-soft); color:var(--blue-on); font-size:12px; }
 .phone .phone-body, .phone > .viewport > .content { padding:12px 14px; }
 .phone .content > * + * { margin-top:14px; }
-.phone .heading { flex-wrap:nowrap; align-items:flex-start; }
+.phone .heading { flex-wrap:wrap; align-items:flex-start; }
 .phone .heading p { margin-top:4px; }
 .phone .heading .icon { width:44px; flex:none; }
 .phone .topbar button.icon { padding:0; }
-.phone .navtab button { -webkit-tap-highlight-color:transparent; }
+.phone .navtab button { min-width:0; overflow-wrap:anywhere; -webkit-tap-highlight-color:transparent; }
 :host([data-platform="android"]) .navtab button[aria-current="page"]{background:none}
 :host([data-platform="android"]) .navtab button[aria-current="page"] svg{width:44px;padding:3px 12px;height:26px;border-radius:999px;background:var(--blue-soft)}
 :host([data-keyboard]) .navtab { display:none; }

@@ -87,20 +87,18 @@ struct WorkspaceProfile: Sendable {
 }
 
 struct WorkspaceIdentity: Sendable {
-    let accessToken: String
-    let expiresAt: Date
+    let accessToken: String?
+    let expiresAt: Date?
     let userID: UUID
     let profile: WorkspaceProfile
 
     init?(_ result: Any?) {
         guard let values = result as? [String: Any],
-              let token = values["access_token"] as? String, !token.isEmpty, token.count <= 8192,
-              let expiry = values["expires_at"] as? TimeInterval,
-              expiry > Date().timeIntervalSince1970,
               let rawID = values["user_id"] as? String, let id = UUID(uuidString: rawID)
         else { return nil }
-        accessToken = token
-        expiresAt = Date(timeIntervalSince1970: expiry)
+        let token = values["access_token"] as? String
+        accessToken = token.flatMap { !$0.isEmpty && $0.utf8.count <= 8192 ? $0 : nil }
+        expiresAt = (values["expires_at"] as? TimeInterval).map { Date(timeIntervalSince1970: $0) }
         userID = id
         profile = WorkspaceProfile(values)
     }
@@ -122,17 +120,29 @@ func omnixIOSOpenControl(_ identityScript: UnsafePointer<CChar>, _ showInbox: UI
         guard let root = BrowserAuthentication.mainWindow?.rootViewController,
               root.presentedViewController == nil else { return }
 
-        var identity: WorkspaceIdentity?
-        if let webView = findWebView(in: root.view), webView.url?.scheme == "https",
-           webView.url?.host == "www.omni-x.co.in", webView.url?.port == nil,
-           let response = try? await webView.evaluateJavaScript(script) {
-            identity = WorkspaceIdentity(response)
+        let webView = findWebView(in: root.view)
+        @MainActor func readWorkspace() async -> [String: Any]? {
+            guard let webView, webView.url?.scheme == "https",
+                  webView.url?.host == "www.omni-x.co.in", webView.url?.port == nil else { return nil }
+            return (try? await webView.evaluateJavaScript(script)) as? [String: Any]
         }
 
+        let context = await readWorkspace()
         guard root.presentedViewController == nil else { return }
-        let controller = UIHostingController(rootView: ControlView(identity: identity, showInbox: showInbox != 0, close: { [weak root] in
-            root?.dismiss(animated: true)
-        }))
+        let appearance = (context?["theme"] as? String).flatMap { theme -> UIUserInterfaceStyle? in
+            switch theme {
+            case "dark": .dark
+            case "light": .light
+            default: nil
+            }
+        }
+        let controller = UIHostingController(rootView: ControlView(
+            identity: WorkspaceIdentity(context), showInbox: showInbox != 0,
+            refreshIdentity: { WorkspaceIdentity(await readWorkspace()) }, close: { [weak root] in
+                root?.dismiss(animated: true)
+            }
+        ))
+        if let appearance { controller.overrideUserInterfaceStyle = appearance }
         controller.modalPresentationStyle = .fullScreen
         root.present(controller, animated: true)
     }

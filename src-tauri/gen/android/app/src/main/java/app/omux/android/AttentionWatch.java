@@ -135,20 +135,26 @@ public final class AttentionWatch extends Service {
         if (running != target || requested != target) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
         Set<String> current = new HashSet<>();
+        var events = new java.util.ArrayList<TerminalNotifications.Event>();
         for (TerminalClient.Terminal terminal : sessions) {
-            if (!terminal.inInbox() || terminal.attentionId().isEmpty()) continue;
-            String token = terminal.attentionId();
+            TerminalNotifications.Event event = TerminalNotifications.fromTerminal(target.device(), terminal);
+            if (event == null) continue;
+            events.add(event);
+            String token = event.id();
             current.add(token);
             if (!seen.add(token)) continue;
             unread.add(token);
             manager.notify(token, WATCH_NOTIFICATION, new Notification.Builder(this, ALERT_CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_notify_more)
-                    .setContentTitle(terminal.status())
-                    .setContentText("Open Omnix Control to see the terminal.")
+                    .setContentTitle(event.title())
+                    .setContentText(event.detail())
+                    .setStyle(new Notification.BigTextStyle().bigText(event.detail()))
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setAutoCancel(true)
                     .setContentIntent(open(target, terminal)).build());
         }
+        String owner = target.account().isEmpty() ? target.device() : target.account();
+        TerminalNotifications.remember(this, owner, events);
         unread.removeIf(token -> {
             if (current.contains(token)) return false;
             manager.cancel(token, WATCH_NOTIFICATION);

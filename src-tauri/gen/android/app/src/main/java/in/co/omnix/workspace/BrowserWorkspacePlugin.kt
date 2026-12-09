@@ -46,6 +46,7 @@ class BrowserWorkspacePlugin(private val activity: Activity) : Plugin(activity) 
         val args = invoke.getArgs()
         val script = args.getString("identityScript")
         val showInbox = args.optBoolean("showInbox")
+        val workspace = java.lang.ref.WeakReference(activity as MainActivity)
         activity.runOnUiThread {
             if (openingControl) {
                 invoke.resolve()
@@ -57,7 +58,11 @@ class BrowserWorkspacePlugin(private val activity: Activity) : Plugin(activity) 
                 if (activity.isFinishing || activity.isDestroyed) {
                     invoke.reject("The workspace closed.")
                 } else {
-                    ControlActivity.open(activity, identity, showInbox)
+                    ControlActivity.open(activity, identity, showInbox, { refresh ->
+                        val current = workspace.get()
+                        if (current == null || current.isFinishing || current.isDestroyed) refresh.accept(null)
+                        else current.currentControlIdentity(script) { refresh.accept(it) }
+                    }, { workspace.get()?.prepareModeReveal() })
                     invoke.resolve()
                 }
             }

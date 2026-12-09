@@ -4,137 +4,59 @@ import OmuxSessions
 
 @MainActor @Observable
 final class PhoneAccount {
-    static let scheme = "in.co.omnix.workspace"
-    private(set) var session: SupabaseAccountSession?
     private var workspaceIdentity: WorkspaceIdentity?
     private(set) var devices: [AccountDevice] = []
     private(set) var error: String?
-    private(set) var signingIn = false
     private(set) var checking = false
     private(set) var needsAuthorization = false
     @ObservationIgnored private let project = SupabaseProject.omnix
-    @ObservationIgnored private var attempt: BrowserSignInAttempt?
-    @ObservationIgnored private var request = UUID()
+    @ObservationIgnored private let refreshIdentity: @MainActor () async -> WorkspaceIdentity?
 
-    var isSignedIn: Bool { workspaceIdentity != nil || session != nil }
-    var verifiedEmail: String? { session?.identity.email }
+    var isSignedIn: Bool { workspaceIdentity != nil }
     var workspaceProfile: WorkspaceProfile? { workspaceIdentity?.profile }
-    var usesWorkspaceIdentity: Bool { workspaceIdentity != nil }
-    init(workspaceIdentity: WorkspaceIdentity?) {
+
+    init(workspaceIdentity: WorkspaceIdentity?, refreshIdentity: @escaping @MainActor () async -> WorkspaceIdentity?) {
         self.workspaceIdentity = workspaceIdentity
-        if workspaceIdentity == nil, let project {
-            session = try? AccountKeychain(project: project).read()
-        }
-    }
-
-    func authorizationURL() -> URL? {
-        guard let project, !signingIn else { return nil }
-        let attempt = BrowserSignInAttempt(scheme: Self.scheme, fixedCallback: true)
-        self.attempt = attempt
-        error = nil
-        return attempt.authorizationURL(for: project)
-    }
-
-    func verify() {
-        guard let url = authorizationURL() else { return }
-        signingIn = true
-        BrowserAuthentication.shared.start(url: url, scheme: Self.scheme) { [weak self] callback in
-            Task { @MainActor in
-                guard let self else { return }
-                self.signingIn = false
-                guard let callback else {
-                    self.attempt = nil
-                    return
-                }
-                if await self.handle(callback) {
-                    await self.refreshDevices()
-                }
-            }
-        }
-    }
-
-    func handle(_ callback: URL) async -> Bool {
-        guard let project, let attempt, let result = attempt.result(from: callback) else { return false }
-        self.attempt = nil
-        guard case .code(let code) = result else {
-            error = "Sign-in wasn’t completed in the browser."
-            return true
-        }
-        request = UUID()
-        checking = false
-        signingIn = true
-        defer { signingIn = false }
-        do {
-            let session = try await SupabaseAuthAPI(project: project).exchange(code: code, verifier: attempt.verifier)
-            try AccountKeychain(project: project).write(session)
-            workspaceIdentity = nil
-            self.session = session
-            needsAuthorization = false
-            devices = []
-            error = nil
-        } catch {
-            self.error = "Couldn’t complete Omnix sign-in. Try again."
-        }
-        return true
+        self.refreshIdentity = refreshIdentity
     }
 
     func refreshDevices() async {
-        guard let project, isSignedIn, !checking else { return }
-        let current = request
+        guard let project, !checking else { return }
         checking = true
-        defer { if request == current { checking = false } }
+        defer { checking = false }
+
+        let identity = await refreshIdentity()
+        guard !Task.isCancelled else { return }
+        if identity?.userID != workspaceIdentity?.userID { devices = [] }
+        workspaceIdentity = identity
+        if identity == nil {
+            devices = []
+            needsAuthorization = false
+            error = nil
+            return
+        }
+        guard let token = identity?.accessToken, let expiry = identity?.expiresAt, expiry > .now else {
+            devices = []
+            needsAuthorization = true
+            error = "Mac discovery is unavailable for this session. You can still pair with a QR code."
+            return
+        }
         do {
-            let token: String
-            if let workspaceIdentity {
-                guard workspaceIdentity.expiresAt.timeIntervalSinceNow > 60 else {
-                    throw BrowserAuthError.http(401)
-                }
-                token = workspaceIdentity.accessToken
-            } else if let signedIn = session {
-                if signedIn.expiresAt.timeIntervalSinceNow <= 60 {
-                    let refreshed = try await SupabaseAuthAPI(project: project).refresh(signedIn)
-                    guard request == current, session?.refreshToken == signedIn.refreshToken else { return }
-                    try AccountKeychain(project: project).write(refreshed)
-                    session = refreshed
-                    token = refreshed.accessToken
-                } else {
-                    token = signedIn.accessToken
-                }
-            } else { return }
             let available = try await AccountDevices(project: project).list(token: token)
-            guard request == current else { return }
+            guard !Task.isCancelled else { return }
             devices = available
             needsAuthorization = false
             error = nil
         } catch is CancellationError {
             return
         } catch {
-            guard request == current else { return }
-            if case BrowserAuthError.http(let status) = error, status == 400 || status == 401 || status == 403 {
+            if case BrowserAuthError.http(let status) = error, status == 401 || status == 403 {
                 needsAuthorization = true
                 devices = []
-                self.error = "Account access needs to be verified again."
+                self.error = "Open Omnix to refresh your account connection."
             } else {
-                self.error = "Couldn’t check your devices. Your sign-in is saved."
+                self.error = "Couldn’t check your devices. Try again."
             }
         }
-    }
-
-    func signOut() async {
-        guard let project, let session else { return }
-        do {
-            try AccountKeychain(project: project).remove()
-        } catch {
-            self.error = error.localizedDescription
-            return
-        }
-        request = UUID()
-        self.session = nil
-        attempt = nil
-        devices = []
-        error = nil
-        checking = false
-        needsAuthorization = false
-        try? await SupabaseAuthAPI(project: project).signOut(session)
     }
 }

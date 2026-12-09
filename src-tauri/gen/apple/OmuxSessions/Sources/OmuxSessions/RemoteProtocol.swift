@@ -7,17 +7,18 @@ public struct SessionPairing: Sendable, Equatable {
     public static let scheme = "omux-remote"
     public let host: String
     public let port: UInt16
-
+    public let isInvitation: Bool
     public var pairingFingerprint: String {
         Data(SHA256.hash(data: key)).base64EncodedString()
     }
+
     let key: Data
 
     public static func newKey() -> Data {
         SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
     }
 
-    public init(host: String, port: UInt16, key: Data) throws {
+    public init(host: String, port: UInt16, key: Data, isInvitation: Bool = false) throws {
         let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let labels = address.split(separator: ".", omittingEmptySubsequences: false)
         guard !address.isEmpty, address.utf8.count <= 253, port > 0, key.count == 32,
@@ -28,6 +29,7 @@ public struct SessionPairing: Sendable, Equatable {
         self.host = address
         self.port = port
         self.key = key
+        self.isInvitation = isInvitation
     }
 
     public init(link: String) throws {
@@ -35,20 +37,20 @@ public struct SessionPairing: Sendable, Equatable {
               parts.scheme == Self.scheme, parts.host == "pair", parts.path.isEmpty,
               parts.user == nil, parts.password == nil, parts.port == nil,
               let query = parts.queryItems, query.count == 3,
-              query.first(where: { $0.name == "v" })?.value == "1",
+              let version = query.first(where: { $0.name == "v" })?.value, ["3", "4"].contains(version),
               let host = query.first(where: { $0.name == "host" })?.value,
               let rawPort = query.first(where: { $0.name == "port" })?.value,
               let port = UInt16(rawPort), let secret = parts.fragment, secret.count == 43,
               let key = Data(base64Encoded: secret.replacingOccurrences(of: "-", with: "+")
                 .replacingOccurrences(of: "_", with: "/") + "=") else { throw RemoteSessionError.invalidPairing }
-        try self.init(host: host, port: port, key: key)
+        try self.init(host: host, port: port, key: key, isInvitation: version == "3")
     }
 
     public var link: String {
         var parts = URLComponents()
         parts.scheme = Self.scheme
         parts.host = "pair"
-        parts.queryItems = [.init(name: "v", value: "1"), .init(name: "host", value: host), .init(name: "port", value: String(port))]
+        parts.queryItems = [.init(name: "v", value: isInvitation ? "3" : "4"), .init(name: "host", value: host), .init(name: "port", value: String(port))]
         parts.fragment = key.base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         return parts.string!
@@ -70,11 +72,12 @@ public enum RemoteSessionError: LocalizedError {
 }
 
 struct RemoteRequest: Codable {
-    enum Operation: String, Codable { case list, screen, input }
+    enum Operation: String, Codable { case list, screen, input, redeem, authenticate }
     let id: UUID
     let operation: Operation
     let sessionID: UUID?
     let bytes: Data?
+    var includeScrollback: Bool? = nil
 }
 
 struct RemoteReply: Codable {
@@ -82,11 +85,18 @@ struct RemoteReply: Codable {
     var sessions: [TerminalSessionInfo]?
     var screen: TerminalSnapshot?
     var error: String?
+    var accepted: Bool?
+    var viewOnly: Bool?
+    var pairingPort: UInt16?
+    var pairingKey: Data?
 }
 
 enum RemoteTLS {
-    // Network.framework’s external PSKs are supported with TLS 1.2.
-    static let cipher = tls_ciphersuite_t(rawValue: UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256))!
+    // Use ephemeral ECDHE with the external pairing key. Accept only this cipher.
+    static let cipher = tls_ciphersuite_t(rawValue: UInt16(TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256))!
+
+    static let proofLabel = "EXPORTER-omux-device-proof-v2"
+    static let confirmationLabel = "EXPORTER-omux-pairing-confirmation-v2"
 
     static func parameters(key: Data) -> NWParameters {
         let tls = NWProtocolTLS.Options()
@@ -95,7 +105,7 @@ enum RemoteTLS {
         sec_protocol_options_set_max_tls_protocol_version(options, .TLSv12)
         sec_protocol_options_append_tls_ciphersuite(options, cipher)
         let secret = key.withUnsafeBytes { DispatchData(bytes: $0) }
-        let identity = Data("omux-mobile-v1".utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+        let identity = Data("omux-mobile-v2".utf8).withUnsafeBytes { DispatchData(bytes: $0) }
         sec_protocol_options_add_pre_shared_key(options, secret as __DispatchData, identity as __DispatchData)
         return NWParameters(tls: tls, tcp: .init())
     }
@@ -115,6 +125,19 @@ final class RemotePeer {
 
     init(_ connection: NWConnection) {
         self.connection = connection
+    }
+
+    func exporter(label: String, length: Int) -> Data? {
+        guard let metadata = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
+              let secret = sec_protocol_metadata_create_secret(metadata.securityProtocolMetadata,
+                                                               label.utf8.count, label, length) else { return nil }
+        return Data(secret as DispatchData)
+    }
+
+    var confirmationCode: String? {
+        guard let digits = exporter(label: RemoteTLS.confirmationLabel, length: 4) else { return nil }
+        let value = digits.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        return String(format: "%06u", value % 1_000_000)
     }
 
     func start() {

@@ -40,6 +40,8 @@ adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-u
 
 The debug build uses `in.co.omnix.workspace.debug`. If more than one device is connected, use `adb -s SERIAL install -r` with the APK path above. For an emulator with a different CPU architecture, choose the matching Tauri Android target.
 
+On Android, **Omux → Account → Remote access → Connect Tailscale while the app is open** can start Tailscale when Omnix opens and disconnect it when Omnix leaves the foreground. This uses the installed Tailscale app and leaves an already active VPN alone. On iPhone, set up the **App** opened and closed personal automations for Omnix in Shortcuts with the Tailscale **Connect** and **Disconnect** actions. [Tailscale Shortcuts actions](https://tailscale.com/docs/features/mac-ios-shortcuts/#tailnet-management)
+
 Firebase Messaging setup is optional for compiling the client. Use the [backend guide](backend.md#android-notifications) when testing Firebase-backed notifications.
 
 ## iOS

@@ -6,7 +6,11 @@ import UIKit
 
 private typealias ViewState<Value> = SwiftUI.State<Value>
 
-private let controlAccent = Color(red: 40 / 255, green: 73 / 255, blue: 110 / 255)
+private let controlAccent = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark
+        ? UIColor(red: 205 / 255, green: 223 / 255, blue: 243 / 255, alpha: 1)
+        : UIColor(red: 40 / 255, green: 73 / 255, blue: 110 / 255, alpha: 1)
+})
 private let terminalBackground = Color(red: 23 / 255, green: 35 / 255, blue: 51 / 255)
 
 @MainActor
@@ -28,8 +32,9 @@ struct ControlView: View {
     private let workspaceUser: UUID?
     private let close: () -> Void
 
-    init(identity: WorkspaceIdentity?, showInbox: Bool, close: @escaping () -> Void) {
-        _account = ViewState(initialValue: PhoneAccount(workspaceIdentity: identity))
+    init(identity: WorkspaceIdentity?, showInbox: Bool,
+         refreshIdentity: @escaping @MainActor () async -> WorkspaceIdentity?, close: @escaping () -> Void) {
+        _account = ViewState(initialValue: PhoneAccount(workspaceIdentity: identity, refreshIdentity: refreshIdentity))
         _showInbox = ViewState(initialValue: showInbox)
         workspaceUser = identity?.userID
         if !showInbox {
@@ -85,6 +90,9 @@ struct ControlView: View {
                 try? await Task.sleep(for: .seconds(8))
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { connection.disconnect() }
+        }
         .onDisappear { connection.disconnect() }
     }
 
@@ -131,7 +139,7 @@ private struct OmuxAccountAvatar: View {
     let account: PhoneAccount
 
     private var initials: String {
-        let name = account.workspaceProfile?.name ?? account.verifiedEmail ?? ""
+        let name = account.workspaceProfile?.name ?? ""
         return String(name.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first)).uppercased()
     }
 
@@ -167,7 +175,7 @@ private struct DevicesView: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Devices").font(.system(size: 28, weight: .semibold))
+                    Text("Devices").font(.title.weight(.semibold))
                     Text("Connect to a Mac running Omux.").foregroundStyle(.secondary)
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
@@ -176,7 +184,9 @@ private struct DevicesView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Signed in with Omnix").font(.headline)
-                            Text("Devices available to your account").font(.footnote).foregroundStyle(.secondary)
+                            if let name = account.workspaceProfile?.name, !name.isEmpty {
+                                Text(name).font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
                     } icon: {
                         Image(systemName: "checkmark.shield").foregroundStyle(controlAccent)
@@ -186,12 +196,12 @@ private struct DevicesView: View {
             Section("Your Macs") {
                 if !account.isSignedIn {
                     Button {
-                        account.verify()
+                        close()
                     } label: {
-                        Label("Sign In with Omnix", systemImage: "person.crop.circle")
+                        Label("Back to Omnix", systemImage: "person.crop.circle")
                     }
-                    .disabled(account.signingIn || connection.state == .connecting)
-                    Text("Use the same account on your Mac and phone to connect automatically.")
+                    .disabled(connection.state == .connecting)
+                    Text("Signing in shows available Macs. Add Device to pair with one.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -199,22 +209,21 @@ private struct DevicesView: View {
                     ProgressView("Checking for Macs…")
                 }
                 if account.needsAuthorization {
-                    Button("Verify account") { account.verify() }
+                    Button("Back to Omnix", action: close)
                 }
                 ForEach(account.devices) { device in
-                    Button {
-                        connection.connect(to: device)
+                    NavigationLink {
+                        AddDeviceView(connection: connection)
                     } label: {
                         Label(device.name, systemImage: "desktopcomputer")
                     }
-                    .disabled(connection.state == .connecting)
                 }
-                if account.isSignedIn && account.devices.isEmpty && !account.checking {
-                    Text("Open omux on a Mac signed in to this account.")
+                if account.isSignedIn && account.devices.isEmpty && !account.checking && account.error == nil {
+                    Text("Enable Mobile Access on a Mac signed in to this account.")
                         .foregroundStyle(.secondary)
                 }
                 if connection.state == .connecting {
-                    ProgressView("Connecting to \(connection.connectingName)…")
+                    ProgressView("Connecting to Mac…")
                     Button("Cancel") { connection.disconnect() }
                 }
                 if let error = connection.connectionError ?? account.error {
@@ -226,7 +235,7 @@ private struct DevicesView: View {
                     Button {
                         connection.connect()
                     } label: {
-                        Label("Saved Device", systemImage: "desktopcomputer")
+                        Label("Paired Mac", systemImage: "desktopcomputer")
                     }
                     .disabled(connection.state == .connecting)
                 }
@@ -246,7 +255,7 @@ private struct DevicesView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 NavigationLink {
-                    MobileAccountView(connection: connection, account: account)
+                    MobileAccountView(account: account, close: close)
                 } label: {
                     OmuxAccountAvatar(account: account)
                 }
@@ -256,9 +265,8 @@ private struct DevicesView: View {
 }
 
 private struct MobileAccountView: View {
-    let connection: MobileConnection
     let account: PhoneAccount
-    @Environment(\.openURL) private var openURL
+    let close: () -> Void
     @AppStorage("terminalTextSize") private var textSize = 14
     @AppStorage("followTerminalOutput") private var followOutput = true
 
@@ -266,19 +274,10 @@ private struct MobileAccountView: View {
         Form {
             Section("Omnix") {
                 if account.isSignedIn {
-                    Label(account.verifiedEmail ?? "Signed in with Omnix", systemImage: "person.crop.circle")
-                    if account.needsAuthorization {
-                        Button("Verify Account", action: startSignIn)
-                    }
-                    if !account.usesWorkspaceIdentity {
-                        Button("Sign Out", role: .destructive) {
-                            connection.disconnect()
-                            connection.forgetMac()
-                            Task { await account.signOut() }
-                        }
-                    }
+                    Label(account.workspaceProfile?.name ?? "Signed in with Omnix", systemImage: "person.crop.circle")
+                    Button("Manage in Omnix", action: close)
                 } else {
-                    Button("Sign In with Omnix", action: startSignIn)
+                    Button("Back to Omnix", action: close)
                 }
                 if let error = account.error {
                     Text(error).foregroundStyle(.secondary)
@@ -290,14 +289,11 @@ private struct MobileAccountView: View {
             }
             Section("Remote Access") {
                 Link("Set Up Tailscale", destination: URL(string: "https://tailscale.com/download/ios")!)
+                Link("Connect Tailscale While the App Is Open",
+                     destination: URL(string: "https://tailscale.com/docs/features/mac-ios-shortcuts/#tailnet-management")!)
             }
         }
         .navigationTitle("Account")
-    }
-
-    private func startSignIn() {
-        connection.resetAccount()
-        account.verify()
     }
 }
 
@@ -363,12 +359,19 @@ private struct AddDeviceView: View {
                 }
 
                 if connection.state == .connecting {
-                    HStack {
-                        ProgressView()
-                        Text("Connecting…")
-                        Spacer()
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let code = connection.confirmationCode {
+                            Text("Enter this code in Mobile Access on your Mac.")
+                            Text(code)
+                                .font(.title.monospacedDigit().weight(.semibold))
+                                .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                        } else {
+                            ProgressView("Connecting to Mac…")
+                        }
                         Button("Cancel") { connection.disconnect() }
+                            .frame(minHeight: 44)
                     }
+                    .accessibilityElement(children: .contain)
                 } else {
                     Button {
                         scannerError = nil
@@ -452,7 +455,7 @@ private struct TerminalList: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 NavigationLink {
-                    MobileAccountView(connection: connection, account: account)
+                    MobileAccountView(account: account, close: close)
                 } label: {
                     OmuxAccountAvatar(account: account)
                 }
@@ -487,6 +490,14 @@ private struct TerminalList: View {
     }
 }
 
+private struct TerminalOutputEnd: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 private struct TerminalDetail: View {
     let connection: MobileConnection
     let terminalID: UUID
@@ -495,14 +506,16 @@ private struct TerminalDetail: View {
     @ViewState private var input = ""
     @ViewState private var confirmsOmnixCli = false
     @AppStorage("terminalTextSize") private var textSize = 14
+    @ScaledMetric(relativeTo: .body) private var fontScale = 1.0
     @AppStorage("followTerminalOutput") private var followOutput = true
+    @ViewState private var atLatestOutput = true
 
     private var terminal: TerminalSessionInfo? {
         connection.terminals.first { $0.id == terminalID }
     }
 
     private var canSend: Bool {
-        terminal?.isRunning == true && !connection.sending
+        terminal?.isRunning == true && !connection.sending && !connection.isViewOnly && connection.outputError == nil
     }
 
     private var canStartOmnixCli: Bool {
@@ -512,41 +525,56 @@ private struct TerminalDetail: View {
     var body: some View {
         VStack(spacing: 0) {
             if let screen = connection.screen, screen.session.id == terminalID {
-                let output = screen.lines.reversed().drop(while: \.isEmpty).reversed().joined(separator: "\n")
-                ScrollViewReader { proxy in
-                    ScrollView([.vertical, .horizontal]) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(verbatim: output)
-                                .font(.system(size: Double(textSize), design: .monospaced))
-                                .lineSpacing(2)
-                                .fixedSize(horizontal: true, vertical: true)
-                                .textSelection(.enabled)
-                            Color.clear.frame(width: 1, height: 1).id("latest")
+                let visibleLines = screen.lines.reversed().drop(while: \.isEmpty).reversed()
+                let output = ((screen.scrollback ?? []) + visibleLines).joined(separator: "\n")
+                GeometryReader { viewport in
+                    ScrollViewReader { proxy in
+                        ScrollView([.vertical, .horizontal]) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(verbatim: output)
+                                    .font(.system(size: Double(textSize) * fontScale, design: .monospaced))
+                                    .lineSpacing(2)
+                                    .fixedSize(horizontal: true, vertical: true)
+                                    .textSelection(.enabled)
+                                Color.clear.frame(width: 1, height: 1).id("latest")
+                                    .background {
+                                        GeometryReader { marker in
+                                            Color.clear.preference(key: TerminalOutputEnd.self,
+                                                                   value: marker.frame(in: .named("terminal-output")).maxY)
+                                        }
+                                    }
+                            }
+                            .padding(16)
                         }
-                        .padding(16)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(terminalBackground)
-                    .foregroundStyle(.white)
-                    .onChange(of: output) { _, _ in
-                        if followOutput { proxy.scrollTo("latest", anchor: .bottomLeading) }
-                    }
-                    .toolbar {
-                        Menu {
-                            Button("Start Omnix CLI", systemImage: "terminal") { confirmsOmnixCli = true }
-                                .disabled(!canStartOmnixCli)
-                            #if os(iOS)
-                            Button("Copy Output") { UIPasteboard.general.string = output }
-                            #endif
-                            Button("Jump to Latest") { proxy.scrollTo("latest", anchor: .bottomLeading) }
-                            Button("Increase Text Size") { textSize = min(22, textSize + 1) }
-                            Button("Decrease Text Size") { textSize = max(11, textSize - 1) }
-                            Toggle("Follow New Output", isOn: $followOutput)
-                        } label: {
-                            Label("Terminal Options", systemImage: "ellipsis.circle")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(terminalBackground)
+                        .foregroundStyle(.white)
+                        .coordinateSpace(name: "terminal-output")
+                        .onChange(of: output, initial: true) { _, _ in
+                            if followOutput && atLatestOutput { proxy.scrollTo("latest", anchor: .bottomLeading) }
+                        }
+                        .onPreferenceChange(TerminalOutputEnd.self) { bottom in
+                            atLatestOutput = bottom <= viewport.size.height + 16
+                        }
+                        .toolbar {
+                            Menu {
+                                Button("Start Omnix CLI", systemImage: "terminal") { confirmsOmnixCli = true }
+                                    .disabled(!canStartOmnixCli)
+                                #if os(iOS)
+                                Button("Copy Output") { UIPasteboard.general.string = output }
+                                #endif
+                                Button("Jump to Latest") { proxy.scrollTo("latest", anchor: .bottomLeading) }
+                                Button("Increase Text Size") { textSize = min(22, textSize + 1) }
+                                Button("Decrease Text Size") { textSize = max(11, textSize - 1) }
+                                Toggle("Follow New Output", isOn: $followOutput)
+                            } label: {
+                                Label("Terminal Options", systemImage: "ellipsis.circle")
+                            }
                         }
                     }
                 }
+            } else if let reason = connection.outputError {
+                ContentUnavailableView("Output Unavailable", systemImage: "lock", description: Text(reason))
             } else if terminal != nil {
                 ProgressView("Loading terminal…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -556,8 +584,15 @@ private struct TerminalDetail: View {
 
             if let terminal {
                 Divider()
-                if terminal.isRunning {
+                if connection.isViewOnly {
+                    Label("View-only access", systemImage: "eye")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(12)
+                } else if terminal.isRunning && connection.outputError == nil {
                     controls
+                } else if terminal.isRunning {
+                    EmptyView()
                 } else {
                     Text("Shell exited")
                         .font(.footnote)
@@ -628,6 +663,7 @@ private struct TerminalDetail: View {
                 Button(action: sendInput) {
                     Label("Send", systemImage: "arrow.up")
                         .labelStyle(.iconOnly)
+                    .frame(minWidth: 28, minHeight: 32)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!canSend || input.isEmpty)

@@ -3,17 +3,9 @@ import Foundation
 public struct AccountDevice: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let name: String
-    public let pairingLinks: [String]
-
-    public init(id: UUID, name: String, pairingLinks: [String]) {
+    public init(id: UUID, name: String) {
         self.id = id
         self.name = name
-        self.pairingLinks = pairingLinks
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id, name
-        case pairingLinks = "pairing_links"
     }
 }
 
@@ -29,7 +21,7 @@ public struct AccountDevices: Sendable {
     public func list(token: String) async throws -> [AccountDevice] {
         let threshold = Date().addingTimeInterval(-90).formatted(.iso8601)
         let data = try await api.request(endpoint([
-            .init(name: "select", value: "id,name,pairing_links"),
+            .init(name: "select", value: "id,name"),
             .init(name: "seen_at", value: "gt.\(threshold)"),
             .init(name: "order", value: "seen_at.desc"),
             .init(name: "limit", value: "50")
@@ -39,7 +31,7 @@ public struct AccountDevices: Sendable {
 
     public func publish(_ device: AccountDevice, session: SupabaseAccountSession) async throws {
         let data = try JSONEncoder().encode(Registration(id: device.id, ownerID: session.identity.id,
-                                                        name: device.name, pairingLinks: device.pairingLinks))
+                                                        name: device.name))
         _ = try await api.request(endpoint([.init(name: "on_conflict", value: "owner_id,id")]),
                                   method: "POST", token: session.accessToken, body: data,
                                   preference: "resolution=merge-duplicates,return=minimal")
@@ -58,11 +50,9 @@ public struct AccountDevices: Sendable {
         let id: UUID
         let ownerID: UUID
         let name: String
-        let pairingLinks: [String]
         enum CodingKeys: String, CodingKey {
             case id, name
             case ownerID = "owner_id"
-            case pairingLinks = "pairing_links"
         }
     }
 }
