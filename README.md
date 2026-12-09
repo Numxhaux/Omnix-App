@@ -1,69 +1,103 @@
+<div align="center">
+  <img src="src-tauri/icons/128x128.png" width="88" height="88" alt="Omnix blue app logo">
+
 # Omnix App
 
-Omnix brings your workspace to macOS, Windows, Android, and iOS. Ask questions about your team's sources, inspect the evidence behind answers, and keep track of decisions, tasks, and discussions across devices.
+**The workspace app for engineering teams.**
 
-[Open Omnix on the web](https://www.omni-x.co.in/) · [Build the app](#build-from-source) · [Contribute](CONTRIBUTING.md) · [Report a security issue](SECURITY.md)
+[Download](#download) · [Screenshots](#screenshots) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md) · [Website](https://www.omni-x.co.in/)
+
+![Platforms: macOS, Windows, Android, and iOS](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-9bbce6?style=flat-square)
+![Built with Tauri and Rust](https://img.shields.io/badge/built%20with-Tauri%20%2B%20Rust-a3cdb5?style=flat-square)
+[![MIT License](https://img.shields.io/badge/license-MIT-d6bf96?style=flat-square)](LICENSE)
+
+</div>
+
+Omnix gives engineering teams one workspace for technical documents, discussions, decisions, and tasks. Search your team's sources, ask questions about them, and open the evidence behind an answer. On Android and iOS, switch to **Omux** to work with terminal sessions running on your Mac.
 
 ## Screenshots
 
-![Omnix desktop home with the workspace sidebar, chat composer, recent work, and items that need attention](docs/screenshots/desktop-home.png)
+<p align="center">
+  <img src="docs/screenshots/desktop-home.png" width="100%" alt="Omnix running on macOS with the Engineering workspace, chat composer, recent work, and items that need attention">
+</p>
 
-**Desktop.** Start a conversation or pick up recent work.
+| Android home | Android workspace switcher |
+| :---: | :---: |
+| <img src="docs/screenshots/android-home.png" width="290" alt="Omnix running on Android with the Engineering workspace, recent chats, decisions, tasks, and bottom navigation"> | <img src="docs/screenshots/android-workspaces.png" width="290" alt="The Android app showing the Engineering workspace and its subspaces in the workspace switcher"> |
+
+Captured from the running macOS client and Android emulator using a local sample workspace.
 
 <details>
 <summary>Desktop chat and source inspector</summary>
 
-![Omnix desktop chat with a workspace answer and its sources open in the right sidebar](docs/screenshots/desktop-chat.png)
+![Omnix running on macOS with a chat answer and its supporting source open](docs/screenshots/desktop-chat.png)
 
 </details>
 
-| Android home | Android workspace switcher |
-| :---: | :---: |
-| <img src="docs/screenshots/android-home.png" width="290" alt="Omnix Android home with the Engineering workspace selector, profile avatar, recent work, and bottom navigation"> | <img src="docs/screenshots/android-workspaces.png" width="290" alt="Omnix Android workspace switcher with Engineering expanded to show its subspaces"> |
+## Download
 
-These captures show the implemented client UI with sample workspace data, rendered in a desktop browser and the Android emulator.
+Open [GitHub Releases](https://github.com/bibek200620/Omnix-App/releases) to see which packages are available for each version. When a release includes `SHA256SUMS.txt`, you can compare it with the checksum of the file you downloaded.
 
-## What you can do
+| Platform | How to get it |
+| --- | --- |
+| macOS | Download the Apple silicon DMG when attached to the release. For other local builds, follow the [macOS build guide](docs/build.md#macos). |
+| Android 8.0 or later | Releases can include an ARM64 APK, such as `omnix-android-debug.apk`. For USB installation or an emulator build, follow the [Android build guide](docs/build.md#android). |
+| Windows | Build the NSIS installer using the [Windows build guide](docs/build.md#windows). |
+| iOS 17 or later | Build with Xcode on a Mac and configure device signing. See the [iOS build guide](docs/build.md#ios). |
+| Web | [Open the hosted workspace](https://www.omni-x.co.in/) in your browser. |
 
-- **Ask and verify.** Chat about workspace sources and open the evidence behind a response.
-- **Find and follow work.** Search across records, follow discussions and mentions, and manage tasks in a list or on a board.
-- **Switch spaces on your phone.** Tap the workspace name to open the switcher and expand a parent workspace to see its subspaces. Android can resume recent work and open chat, search, or Control from launcher shortcuts.
-- **Switch between Omnix and Omux on your phone.** Open the app mode menu at the top left and choose **Omux** to pair with a Mac, open a terminal, or check the Agent inbox. In a running terminal, choose **Options → Start Omnix CLI** to run `omnix` at the Mac’s shell prompt. Install Omnix CLI on the Mac first.
+## Use Omnix
+
+Sign in and choose a workspace. Search for a runbook, decision, or discussion, or ask a question in chat and open the linked sources when the answer includes them. Use Inbox to follow mentions and return to work that needs your attention. Track tasks in a list or on a board.
+
+On mobile, tap the workspace name to switch spaces and expand a parent workspace to see its subspaces. Android launcher shortcuts can open chat, Search, or Omux directly.
+
+## Connect your phone to Omux
+
+[Omux](https://github.com/bibek200620/omux) runs the terminal sessions on your Mac.
+
+1. On the Mac, open **Mobile Access**, enable it, and create an invitation. Choose an address your phone can reach on your local network or through Tailscale.
+2. On your phone, open the app mode menu at the top left, choose **Omux**, and select **Add device**. Scan the QR code or paste the invitation link.
+3. Enter the phone's confirmation code in **Mobile Access** on your Mac. Open a paired terminal from the phone.
+
+On Android, the Agent inbox shows paired terminals that need attention. For network setup and pairing permissions, see the [Omux pairing guide](https://github.com/bibek200620/omux/blob/main/docs/user-guide.md#pair-a-phone).
+
+To start the CLI from a terminal, install it on the Mac and choose **Options → Start Omnix CLI** on the phone. [Omnix CLI](https://github.com/bibek200620/Omnix-CLI)
 
 ## Build from source
 
-Install Node.js with npm, Rust **1.92 or newer**, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. Run these commands from the repository root.
+Install Node.js with npm, Rust **1.92 or later**, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```sh
+git clone https://github.com/bibek200620/Omnix-App.git
+cd Omnix-App
 npm ci
 npm test
 ```
 
-| Target | Build command |
+Run `npm run tauri -- dev` to open the desktop client while developing. For mobile SDKs, build commands, artifact locations, and signing, use the [build guide](docs/build.md). The test suite uses local loopback for desktop sign-in checks. Live workspace features require an Omnix account and access to the hosted workspace.
+
+## Repository layout
+
+| Path | What lives there |
 | --- | --- |
-| macOS debug app | `npm run tauri -- build --debug --bundles app -- --locked` |
-| Windows installer | `npm run tauri -- build --bundles nsis -- --locked` |
-| Android ARM64 debug APK | `npm run tauri -- android build --debug --apk --target aarch64` |
-| iOS | `npm run tauri -- ios build` |
-
-For platform setup, output paths, install commands, and signing, see the [build guide](docs/build.md). You can build the client locally. Signing in and accessing live workspaces requires an Omnix account and an internet connection.
-
-## Repository guide
-
-| Path | Contents |
-| --- | --- |
-| [`shell/`](shell/) | Bundled sign-in handoff and offline pages |
-| [`src-tauri/src/`](src-tauri/src/) | Tauri entry point, workspace UI, and API integration |
-| [`src-tauri/gen/android/`](src-tauri/gen/android/) | Android project, launcher shortcuts, and Omnix Control |
+| [`src-tauri/src/`](src-tauri/src/) | Rust application, workspace UI, and hosted API integration |
+| [`src-tauri/gen/android/`](src-tauri/gen/android/) | Android project, device integration, and Omux screens |
 | [`src-tauri/gen/apple/`](src-tauri/gen/apple/) | iOS project and the local OmuxSessions Swift package |
-| [`docs/design-handoff/`](docs/design-handoff/README.md) | Design review examples and screen catalog |
+| [`shell/`](shell/) | Bundled sign-in handoff and offline pages |
+| [`docs/design-handoff/`](docs/design-handoff/README.md) | UI examples and screen catalog |
 | [`scripts/`](scripts/) | Maintainer tools for managed notifications and backend migration |
 
-The app packages an Omnix workspace UI in a Tauri client and uses the hosted Omnix API for sign-in, chat, and collaboration. Supabase remains authoritative for accounts and workspace records. Firebase supports Android notifications and optional Firestore storage for selected Inbox data. See the [backend guide](docs/backend.md) for the service boundaries and maintainer procedures.
+The Tauri client uses the hosted Omnix API for sign-in, chat, and collaboration. Supabase manages accounts and workspace records. Firebase supports Android notifications and optional storage for selected Inbox data. Omux on the Mac provides the terminal host. [Backend guide](docs/backend.md)
 
-## Project policies
+## Contribute
 
-- [Contributing](CONTRIBUTING.md) describes how to report bugs, submit changes, and verify builds.
-- [Code of Conduct](CODE_OF_CONDUCT.md) sets expectations for participation.
-- [Security Policy](SECURITY.md) explains how to report vulnerabilities privately.
-- [MIT License](LICENSE) covers Omnix App project code. Bundled assets and dependencies carry their own [third-party notices](THIRD_PARTY_NOTICES.md).
+Documentation, bug reports, accessibility fixes, and code changes are welcome. Use the [contribution guide](CONTRIBUTING.md) for setup, verification, and pull requests, and the [Code of Conduct](CODE_OF_CONDUCT.md) for community expectations.
+
+Explore the [open-source issue drafts](docs/open-source-issues.md). Thanks to everyone who helps improve the app. [Contributor credits](CONTRIBUTORS.md)
+
+For ordinary bugs and feature requests, use [GitHub Issues](https://github.com/bibek200620/Omnix-App/issues). For vulnerabilities, follow the [private reporting process](SECURITY.md).
+
+## License
+
+Omnix App project code is licensed under [MIT](LICENSE). Bundled assets and dependencies retain their own license terms. [Third-party notices](THIRD_PARTY_NOTICES.md)

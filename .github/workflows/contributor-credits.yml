@@ -1,0 +1,82 @@
+name: Contributor credits
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contributor-credits
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate contributor credits
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Generate the contributor file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/update_contributors.py "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/CONTRIBUTORS.md"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: contributor-credits
+          path: ${{ runner.temp }}/CONTRIBUTORS.md
+          if-no-files-found: error
+
+  publish:
+    name: Publish the contributor file
+    needs: generate
+    if: github.ref == 'refs/heads/main' && vars.PUBLISH_CONTRIBUTOR_CREDITS == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: contributor-credits
+          path: ${{ runner.temp }}/credits
+
+      - name: Update the contributor-credits branch
+        run: |
+          branch=contributor-credits
+          ref="refs/heads/$branch"
+          if git ls-remote --exit-code origin "$ref" >/dev/null; then
+            git fetch --no-tags origin "$ref"
+            git switch --detach FETCH_HEAD
+          else
+            status=$?
+            if [[ "$status" != 2 ]]; then
+              exit "$status"
+            fi
+            git switch --orphan "$branch"
+          fi
+
+          install -m 644 "$RUNNER_TEMP/credits/CONTRIBUTORS.md" CONTRIBUTORS.md
+          git add -- CONTRIBUTORS.md
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'docs: refresh contributor credits'
+          git push origin "HEAD:$ref"

@@ -1,15 +1,21 @@
-# Security Policy
+# Omnix App Security Policy
 
-## Supported versions
+## What to report
 
-Report issues affecting the current source or the most recent app build available to you. Include its version or commit so maintainers can identify the affected code. Older builds can also be reported when the issue is still present in the current version.
+Please report suspected vulnerabilities affecting the latest published build or the current `main` branch. If you found the issue on an older build, include that version and whether you could reproduce it on a current build. The latest downloads are listed on [GitHub Releases](https://github.com/bibek200620/Omnix-App/releases/latest).
 
-## Report a vulnerability privately
+Examples include sign-in or session handling flaws, unintended access to workspace data, and problems with Omux pairing, terminal permissions, or app updates. Include whether the issue appears in the Omnix client, the hosted workspace, or the Omux Mac host. For a host-only issue, see the [Omux security policy](https://github.com/bibek200620/omux/blob/main/SECURITY.md).
 
-On a GitHub-hosted copy of this repository, open **Security → Advisories → Report a vulnerability** if private reporting is enabled. If it is unavailable, contact a maintainer privately through an existing channel. You can ask for a private contact route in an issue without disclosing any vulnerability details. [GitHub private reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
+## Report privately
 
-Include the affected platform and version, the component involved, the potential impact, and enough detail to reproduce the issue safely. Use a test account and data you control. Remove secrets, session tokens, pairing links, and real workspace data from all attachments.
+1. On GitHub, open [Security Advisories](https://github.com/bibek200620/Omnix-App/security/advisories) and select **Report a vulnerability** if private reporting is available.
+2. If the button is unavailable, contact a project maintainer through an existing private channel. If you need a contact route, ask for one without posting vulnerability details.
+3. Include the affected version or commit, platform, component, prerequisites, expected security boundary, and observed impact. Attach a minimal reproduction using a test account, device, or workspace you control. Redact tokens, pairing links, credentials, and private data.
 
-Please give maintainers time to investigate and coordinate disclosure before making details public. Use the same private thread to share corrections and follow-ups.
+[GitHub's private vulnerability reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
 
-For routine crashes, layout problems, and feature requests, see [Contributing](CONTRIBUTING.md).
+## Coordinated disclosure
+
+Keep follow-ups in the same private thread. Maintainers use that thread to request any missing details and coordinate a fix and disclosure when appropriate. Give the project time to investigate before sharing the details publicly.
+
+For ordinary bugs and feature requests, use the [contribution guide](CONTRIBUTING.md).
