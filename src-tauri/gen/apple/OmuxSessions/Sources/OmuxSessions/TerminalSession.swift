@@ -9,6 +9,7 @@ public struct TerminalSessionInfo: Codable, Sendable, Equatable, Identifiable {
     public var rows: Int
     public var isRunning: Bool
     public var activity: String?
+    public var requiresMacReview: Bool?
 
     public init(id: UUID, workspaceID: UUID, title: String, directory: String,
                 columns: Int, rows: Int, isRunning: Bool) {

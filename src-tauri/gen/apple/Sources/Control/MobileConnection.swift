@@ -13,11 +13,13 @@ final class MobileConnection {
     private(set) var state: State = .disconnected
     private(set) var terminals: [TerminalSessionInfo] = []
     private(set) var screen: TerminalSnapshot?
+    private(set) var confirmationCode: String?
+    private(set) var isViewOnly = true
+    private(set) var outputError: String?
     private(set) var sending = false
     private(set) var connectionError: String?
     private(set) var inputError: String?
     private(set) var remembersMac: Bool
-    private(set) var connectingName = "Mac"
 
     @ObservationIgnored private let client = RemoteTerminalClient()
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -42,48 +44,35 @@ final class MobileConnection {
     }
 
     func connect() {
-        connect(links: [pairingLink], device: nil, name: "paired Mac", remember: true)
-    }
-
-    func connect(to device: AccountDevice) {
-        connect(links: device.pairingLinks, device: device.id.uuidString, name: device.name, remember: false)
-    }
-
-    private func connect(links: [String], device: String?, name: String, remember: Bool) {
         guard state == .disconnected else { return }
-        let pairings = links.prefix(8).compactMap { try? SessionPairing(link: $0) }
-        guard !pairings.isEmpty else {
+        guard let pairing = try? SessionPairing(link: pairingLink) else {
             connectionError = RemoteSessionError.invalidPairing.localizedDescription
             return
         }
         state = .connecting
-        connectingName = name
         connectionError = nil
         let attempt = generation
         refreshTask = Task { [weak self, client] in
-            var lastError: any Error = RemoteSessionError.disconnected
-            for pairing in pairings {
-                guard self?.generation == attempt, !Task.isCancelled else { return }
-                do {
-                    try await client.connect(to: pairing)
-                    guard self?.generation == attempt, !Task.isCancelled else { return }
-                    self?.deviceID = device ?? pairing.pairingFingerprint
-                    try await self?.refresh(on: attempt)
-                    guard self?.generation == attempt, !Task.isCancelled else { return }
-                    if remember, PairingKeychain.save(pairing.link) { self?.remembersMac = true }
-                    while !Task.isCancelled, let self, self.generation == attempt {
-                        try await Task.sleep(for: .milliseconds(750))
-                        try await self.refresh(on: attempt)
-                    }
-                    return
-                } catch {
-                    lastError = error
-                    if self?.state == .connected { break }
-                    client.disconnect()
+            do {
+                let credential = try await client.connect(to: pairing) { [weak self] code in
+                    guard self?.generation == attempt else { return }
+                    self?.confirmationCode = code
                 }
+                guard self?.generation == attempt else { return }
+                self?.confirmationCode = nil
+                self?.isViewOnly = client.isViewOnly
+                guard let self, generation == attempt, !Task.isCancelled else { return }
+                deviceID = credential.pairingFingerprint
+                pairingLink = credential.link
+                if PairingKeychain.save(credential.link) { remembersMac = true }
+                while !Task.isCancelled, generation == attempt {
+                    try await refresh(on: attempt)
+                    try await Task.sleep(for: .milliseconds(750))
+                }
+            } catch {
+                guard let self, generation == attempt, !Task.isCancelled else { return }
+                reset(error: error.localizedDescription)
             }
-            guard let self, self.generation == attempt, !Task.isCancelled else { return }
-            self.reset(error: remember ? lastError.localizedDescription : "Can’t reach this Mac. Check that it’s awake and connected to Tailscale or the same Wi-Fi.")
         }
     }
 
@@ -97,6 +86,7 @@ final class MobileConnection {
     }
 
     func forgetMac() {
+        guard state == .disconnected else { return }
         if PairingKeychain.remove() {
             drafts.removeAll()
             pairingLink = ""
@@ -111,6 +101,7 @@ final class MobileConnection {
         guard selected != id else { return }
         selected = id
         screen = nil
+        outputError = nil
         inputError = nil
     }
 
@@ -125,7 +116,7 @@ final class MobileConnection {
     }
 
     func send(_ bytes: Data, to id: UUID) async -> Bool {
-        guard state == .connected, selected == id, !sending,
+        guard state == .connected, !isViewOnly, selected == id, !sending,
               terminals.contains(where: { $0.id == id && $0.isRunning }) else { return false }
 
         let request = UUID()
@@ -143,7 +134,11 @@ final class MobileConnection {
             return inputRequest == request
         } catch {
             if inputRequest == request, selected == id {
-                inputError = "Delivery could not be confirmed. Check the terminal before retrying."
+                if case RemoteSessionError.rejected(let reason) = error {
+                    inputError = reason
+                } else {
+                    inputError = "Delivery could not be confirmed. Check the terminal before retrying."
+                }
             }
             return false
         }
@@ -154,14 +149,25 @@ final class MobileConnection {
         guard generation == attempt else { return }
         terminals = sessions
         state = .connected
-        guard let id = selected, sessions.contains(where: { $0.id == id }) else {
+        guard let id = selected, let terminal = sessions.first(where: { $0.id == id }) else {
             screen = nil
+            outputError = nil
             return
         }
-        // A pane can close on the Mac between listing sessions and requesting its screen.
-        let snapshot = try? await client.screen(for: id)
-        if generation == attempt, selected == id, let snapshot {
+        if terminal.requiresMacReview == true {
+            screen = nil
+            outputError = "Review this request in Omux on your Mac."
+            return
+        }
+        do {
+            let snapshot = try await client.screen(for: id)
+            guard generation == attempt, selected == id else { return }
             screen = snapshot
+            outputError = nil
+        } catch RemoteSessionError.rejected(let message) {
+            guard generation == attempt, selected == id else { return }
+            screen = nil
+            outputError = message
         }
     }
 
@@ -175,6 +181,8 @@ final class MobileConnection {
         sending = false
         inputRequest = nil
         deviceID = nil
+        confirmationCode = nil
+        isViewOnly = true
         state = .disconnected
         connectionError = error
     }

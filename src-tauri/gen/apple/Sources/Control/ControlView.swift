@@ -167,7 +167,7 @@ private struct DevicesView: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Devices").font(.system(size: 28, weight: .semibold))
+                    Text("Devices").font(.title.weight(.semibold))
                     Text("Connect to a Mac running Omux.").foregroundStyle(.secondary)
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
@@ -191,7 +191,7 @@ private struct DevicesView: View {
                         Label("Sign In with Omnix", systemImage: "person.crop.circle")
                     }
                     .disabled(account.signingIn || connection.state == .connecting)
-                    Text("Use the same account on your Mac and phone to connect automatically.")
+                    Text("Signing in shows available Macs. Add Device to pair with one.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -202,19 +202,14 @@ private struct DevicesView: View {
                     Button("Verify account") { account.verify() }
                 }
                 ForEach(account.devices) { device in
-                    Button {
-                        connection.connect(to: device)
-                    } label: {
-                        Label(device.name, systemImage: "desktopcomputer")
-                    }
-                    .disabled(connection.state == .connecting)
+                    Label(device.name, systemImage: "desktopcomputer")
                 }
                 if account.isSignedIn && account.devices.isEmpty && !account.checking {
-                    Text("Open omux on a Mac signed in to this account.")
+                    Text("Enable Mobile Access on a Mac signed in to this account.")
                         .foregroundStyle(.secondary)
                 }
                 if connection.state == .connecting {
-                    ProgressView("Connecting to \(connection.connectingName)…")
+                    ProgressView("Connecting to Mac…")
                     Button("Cancel") { connection.disconnect() }
                 }
                 if let error = connection.connectionError ?? account.error {
@@ -260,6 +255,7 @@ private struct MobileAccountView: View {
     let account: PhoneAccount
     @Environment(\.openURL) private var openURL
     @AppStorage("terminalTextSize") private var textSize = 14
+    @ScaledMetric(relativeTo: .body) private var fontScale = 1.0
     @AppStorage("followTerminalOutput") private var followOutput = true
 
     var body: some View {
@@ -363,12 +359,19 @@ private struct AddDeviceView: View {
                 }
 
                 if connection.state == .connecting {
-                    HStack {
-                        ProgressView()
-                        Text("Connecting…")
-                        Spacer()
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let code = connection.confirmationCode {
+                            Text("Enter this code in Mobile Access on your Mac.")
+                            Text(code)
+                                .font(.title.monospacedDigit().weight(.semibold))
+                                .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                        } else {
+                            ProgressView("Connecting to Mac…")
+                        }
                         Button("Cancel") { connection.disconnect() }
+                            .frame(minHeight: 44)
                     }
+                    .accessibilityElement(children: .contain)
                 } else {
                     Button {
                         scannerError = nil
@@ -495,6 +498,7 @@ private struct TerminalDetail: View {
     @ViewState private var input = ""
     @ViewState private var confirmsOmnixCli = false
     @AppStorage("terminalTextSize") private var textSize = 14
+    @ScaledMetric(relativeTo: .body) private var fontScale = 1.0
     @AppStorage("followTerminalOutput") private var followOutput = true
 
     private var terminal: TerminalSessionInfo? {
@@ -502,7 +506,7 @@ private struct TerminalDetail: View {
     }
 
     private var canSend: Bool {
-        terminal?.isRunning == true && !connection.sending
+        terminal?.isRunning == true && !connection.sending && !connection.isViewOnly && connection.outputError == nil
     }
 
     private var canStartOmnixCli: Bool {
@@ -517,7 +521,7 @@ private struct TerminalDetail: View {
                     ScrollView([.vertical, .horizontal]) {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(verbatim: output)
-                                .font(.system(size: Double(textSize), design: .monospaced))
+                                .font(.system(size: Double(textSize) * fontScale, design: .monospaced))
                                 .lineSpacing(2)
                                 .fixedSize(horizontal: true, vertical: true)
                                 .textSelection(.enabled)
@@ -528,7 +532,7 @@ private struct TerminalDetail: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(terminalBackground)
                     .foregroundStyle(.white)
-                    .onChange(of: output) { _, _ in
+                    .onChange(of: output, initial: true) { _, _ in
                         if followOutput { proxy.scrollTo("latest", anchor: .bottomLeading) }
                     }
                     .toolbar {
@@ -547,6 +551,8 @@ private struct TerminalDetail: View {
                         }
                     }
                 }
+            } else if let reason = connection.outputError {
+                ContentUnavailableView("Output Unavailable", systemImage: "lock", description: Text(reason))
             } else if terminal != nil {
                 ProgressView("Loading terminal…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -556,8 +562,15 @@ private struct TerminalDetail: View {
 
             if let terminal {
                 Divider()
-                if terminal.isRunning {
+                if connection.isViewOnly {
+                    Label("View-only access", systemImage: "eye")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(12)
+                } else if terminal.isRunning && connection.outputError == nil {
                     controls
+                } else if terminal.isRunning {
+                    EmptyView()
                 } else {
                     Text("Shell exited")
                         .font(.footnote)
@@ -628,6 +641,7 @@ private struct TerminalDetail: View {
                 Button(action: sendInput) {
                     Label("Send", systemImage: "arrow.up")
                         .labelStyle(.iconOnly)
+                    .frame(minWidth: 28, minHeight: 32)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!canSend || input.isEmpty)

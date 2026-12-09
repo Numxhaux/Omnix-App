@@ -227,12 +227,20 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     });
   }
 
+  let renderedPhoneRoute;
+  const phoneScrollPositions = new Map();
+
   function render() {
     if (!canvas) return;
     const focused = root.activeElement;
     const field = ['draft', 'search'].includes(focused?.id) ? focused.id : '';
     const selection = field ? [focused.selectionStart, focused.selectionEnd] : [];
-    const scroll = root.querySelector('.viewport')?.scrollTop || 0;
+    const scrollTarget = phone ? '.phone-body, .viewport > .content' : '.viewport';
+    const scroll = root.querySelector(scrollTarget)?.scrollTop || 0;
+    const phoneRoute = phone ? routeKey(state.route) : null;
+    if (phone && renderedPhoneRoute != null) {
+      phoneScrollPositions.set(renderedPhoneRoute, scroll);
+    }
     const transcript = root.querySelector('.transcript');
     const previousMessages = transcript?.scrollTop || 0;
     const atEnd = !transcript || transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 60;
@@ -242,8 +250,9 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (phone && state.path === '/settings') {
       canvas.querySelector('.tabs [aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
-    const viewport = root.querySelector('.viewport');
-    if (viewport) viewport.scrollTop = scroll;
+    const viewport = root.querySelector(scrollTarget);
+    if (viewport) viewport.scrollTop = phone ? phoneScrollPositions.get(phoneRoute) || 0 : scroll;
+    if (phone) renderedPhoneRoute = phoneRoute;
     const nextTranscript = root.querySelector('.transcript');
     if (nextTranscript) nextTranscript.scrollTop = atEnd ? nextTranscript.scrollHeight : previousMessages;
     if (state.path === '/search') paintSearch();
