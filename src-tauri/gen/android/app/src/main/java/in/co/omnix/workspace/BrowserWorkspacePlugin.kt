@@ -107,4 +107,22 @@ class BrowserWorkspacePlugin(private val activity: Activity) : Plugin(activity) 
             }
         }
     }
+
+    @Keep
+    @Command
+    fun showAppUpdates(invoke: Invoke) {
+        activity.runOnUiThread {
+            (activity as MainActivity).openAppUpdates()
+            invoke.resolve()
+        }
+    }
+
+    @Keep
+    @Command
+    fun syncAppUpdates(invoke: Invoke) {
+        activity.runOnUiThread {
+            (activity as MainActivity).publishAppUpdate()
+            invoke.resolve()
+        }
+    }
 }

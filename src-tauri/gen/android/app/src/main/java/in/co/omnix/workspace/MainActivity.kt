@@ -3,6 +3,7 @@ package `in`.co.omnix.workspace
 import android.os.Bundle
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Color
@@ -17,6 +18,7 @@ import android.widget.Toast
 import android.webkit.WebView
 import android.os.Build
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AlertDialog
 import androidx.browser.auth.AuthTabIntent
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.core.view.ViewCompat
@@ -28,6 +30,7 @@ import androidx.webkit.WebViewFeature
 import app.omux.android.ControlActivity
 import app.omux.android.ModeTransition
 import app.tauri.plugin.Invoke
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
@@ -38,6 +41,10 @@ class MainActivity : TauriActivity() {
     private var pendingShortcut: String? = null
     private var deliveringShortcut = false
     private val workspaceUrl = "https://www.omni-x.co.in/dashboard"
+    private var updateDialog: AlertDialog? = null
+    private val updateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == AndroidAppUpdates.RELEASE) publishAppUpdate()
+    }
 
     override fun onWebViewCreate(webView: WebView) {
         workspaceWebView = webView
@@ -91,10 +98,29 @@ class MainActivity : TauriActivity() {
 
     override fun onResume() {
         super.onResume()
+        AndroidAppUpdates.check(applicationContext)
+        publishAppUpdate()
         if (revealWorkspaceOnResume) {
             revealWorkspaceOnResume = false
             ModeTransition.show(this, false, workspaceDark)
         }
+    }
+
+    fun publishAppUpdate() {
+        val webView = workspaceWebView ?: return
+        if (!isWorkspace(webView.url)) return
+        val version = JSONObject.quote(AndroidAppUpdates.release(this)?.version.orEmpty())
+        webView.evaluateJavascript(
+            "if (location.origin === 'https://www.omni-x.co.in') {" +
+                "window.omnixAvailableUpdate = $version;" +
+                "window.dispatchEvent(new Event('omnix-app-update'));}",
+            null,
+        )
+    }
+
+    fun openAppUpdates() {
+        if (isFinishing || isDestroyed || !isWorkspace(workspaceWebView?.url) || updateDialog?.isShowing == true) return
+        updateDialog = AppUpdatesDialog(this).show()
     }
 
     private fun tintSystemBars(dark: Boolean) {
@@ -231,6 +257,7 @@ class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        AndroidAppUpdates.preferences(this).registerOnSharedPreferenceChangeListener(updateListener)
         app.omux.android.TailscaleSession.install(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -251,5 +278,11 @@ class MainActivity : TauriActivity() {
             WindowInsetsCompat.CONSUMED
         }
         ViewCompat.requestApplyInsets(content)
+    }
+
+    override fun onDestroy() {
+        AndroidAppUpdates.preferences(this).unregisterOnSharedPreferenceChangeListener(updateListener)
+        updateDialog?.dismiss()
+        super.onDestroy()
     }
 }

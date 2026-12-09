@@ -76,6 +76,22 @@ On later launches, Omnix checks the distribution repository’s latest stable re
 | macOS Intel | `omnix-macos-x64.dmg` |
 | Windows x64 | `omnix-windows-x64-setup.exe` |
 
-Set the same version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` before building. On Android, also use a higher version code and the signing key and package ID of the installed build. For iOS, publish the App Store update first, include the App Store link in the GitHub Release notes, and attach `omnix-ios-store.txt` containing that link.
+Set the same version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` before building.
 
-Users see one popup per detected version. The notice stays in Inbox and the left-side **Update** button opens the release details until they install a build at that version or later.
+### Android updates from GitHub
+
+For a production APK, supply an existing release keystore through `OMNIX_ANDROID_KEYSTORE` (absolute path), `OMNIX_ANDROID_STORE_PASSWORD`, `OMNIX_ANDROID_KEY_ALIAS`, and `OMNIX_ANDROID_KEY_PASSWORD`. Use the same release key and package ID for every update. Set `OMNIX_ANDROID_VERSION_CODE` to an integer higher than the preceding release.
+
+```sh
+OMNIX_ANDROID_VERSION_CODE=1005 npm run tauri -- android build --apk --target aarch64
+```
+
+Verify the signed APK with `apksigner verify --print-certs` and attach it to the release as `omnix-android.apk`. Publish compatible APKs only. Debug installs have a different app ID and can update from `omnix-android-debug.apk` when the new APK is signed with their original debug key. Users moving to the production app need an initial install of that app.
+
+Omnix checks when brought to the foreground. A blue dot beside the profile button and a row in Inbox indicate a new version. **More → App updates** has manual checking, download progress, and **Automatically download updates**, which is off by default. If enabled, Android also checks approximately every four hours when it has a connection and can schedule the task. Downloads continue through Android’s Download Manager. Omnix checks the GitHub SHA-256 digest, package ID, signer, and version code before offering the APK to Android’s installer. Users confirm installation through Android. [Android background scheduling](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
+
+### iPhone and desktop updates
+
+For iPhone, first make the build available through the App Store or TestFlight. Attach `omnix-ios-store.txt` containing the HTTPS App Store product URL or TestFlight invitation URL to the matching GitHub release. Omnix shows the blue dot and opens that Apple page when tapped. **More → App updates** includes instructions for enabling automatic downloads through the relevant Apple service. [Apple App Store update settings](https://support.apple.com/en-us/102629) · [TestFlight](https://developer.apple.com/testflight/)
+
+Desktop users see one popup per detected version. The notice stays in Inbox and the left-side **Update** button opens the release details until they install that version or later.
