@@ -289,7 +289,7 @@ private struct MobileAccountView: View {
             }
             Section("Remote Access") {
                 Link("Set Up Tailscale", destination: URL(string: "https://tailscale.com/download/ios")!)
-                Link("Connect Tailscale While the App Is Open",
+                Link("Connect Tailscale When Omnix Opens",
                      destination: URL(string: "https://tailscale.com/docs/features/mac-ios-shortcuts/#tailnet-management")!)
             }
         }
