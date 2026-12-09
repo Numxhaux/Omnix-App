@@ -43,6 +43,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   let dataError;
   let bootstrapError;
   let session;
+  let profileRequest;
+  let confirmedProfileUser;
   let booting = false;
   let loading = false;
   let pageRequest;
@@ -389,7 +391,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (booting) return;
     session = context;
     state.user = context.user;
-    state.profile = context.profile || null;
+    confirmedProfileUser = null;
+    state.profile = context.profile ? { ...context.profile, avatar_url: null } : null;
     booting = true;
     bootstrapError = '';
     const saved = resume?.read(context.user).workspace;
@@ -401,10 +404,11 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
       navigate(state.route, { replace: true, preserve: false });
     }
     render();
-    api.get('/profile').then(profile => {
+    profileRequest = api.get('/profile').then(profile => {
       if (api.context()?.user !== context.user || session !== context) return;
       const resolved = Object.fromEntries(Object.entries(profile || {}).filter(([, value]) => value != null));
-      state.profile = { ...context.profile, ...resolved };
+      state.profile = { ...context.profile, ...resolved, avatar_url: profile?.avatar_url ?? null };
+      confirmedProfileUser = context.user;
       render();
     }).catch(() => {});
     try {
@@ -901,6 +905,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const profile = await request('/profile', { method: 'PATCH', body });
     if (api.context()?.user !== user) return;
     state.profile = profile;
+    confirmedProfileUser = user;
     editName = false;
     render();
   }
@@ -1090,15 +1095,32 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
           if (mobileDepth > 0) history.back();
           else navigate(state.path === '/chat' ? homeRoute : '/more', { replace: true });
           break;
-        case 'mobile-mode':
-          showDialog('Switch app mode', v.modeChoices(), { anchor: target });
-          dialog.classList.add('phone-mode-switcher');
+        case 'mobile-mode': {
+          const showWebMode = () => {
+            if (!target.isConnected || dialog.open) return;
+            showDialog('Switch app mode', v.modeChoices(), { anchor: target });
+            dialog.classList.add('phone-mode-switcher');
+          };
+          const nativeMode = platform === 'android' ? window.omnixAndroidMode : null;
+          if (!nativeMode) {
+            showWebMode();
+            break;
+          }
+          const fallback = setTimeout(showWebMode, 350);
+          nativeMode.onmessage = ({ data }) => {
+            if (data !== 'shown' && data !== 'omux') return;
+            clearTimeout(fallback);
+            if (dialog.open && dialog.classList.contains('phone-mode-switcher')) closeDialog();
+            if (data === 'omux') void openMobileControl();
+          };
+          nativeMode.postMessage('show');
           break;
+        }
         case 'mobile-control':
           closeDialog();
-          if (controlUrl) location.assign(controlUrl);
+          await openMobileControl();
           break;
-        case 'mobile-control-inbox': if (controlUrl) location.assign(controlUrl + '/inbox'); break;
+        case 'mobile-control-inbox': await openMobileControl('/inbox'); break;
         case 'workspace': switchWorkspace(value); break;
         case 'workspace-expand': {
           const children = root.getElementById(target.getAttribute('aria-controls'));
@@ -1361,9 +1383,18 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     navigate('/' + shortcut, { focus: shortcut === 'search' });
   }
 
+  async function openMobileControl(path = '') {
+    if (!controlUrl) return;
+    const user = state.user;
+    if (user && confirmedProfileUser !== user && profileRequest) {
+      await Promise.race([profileRequest, new Promise(resolve => setTimeout(resolve, 1200))]);
+    }
+    if (state.user === user) location.assign(controlUrl + path);
+  }
+
   function registerShortcuts() {
     window.omnixControlProfile = user => {
-      if (!state.profile || state.user !== user) return null;
+      if (!state.profile || state.user !== user || confirmedProfileUser !== user) return null;
       return {
         name: state.profile.display_name || state.profile.username || '',
         photo: v.profilePhoto(state.profile.avatar_url),
@@ -1371,7 +1402,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     };
     window.omnixOpenShortcut = shortcut => {
       if (shortcut === 'control' && controlUrl) {
-        setTimeout(() => location.assign(controlUrl), 0);
+        setTimeout(() => { void openMobileControl(); }, 0);
         return true;
       }
       if (shortcut !== 'chat' && shortcut !== 'search') return false;
