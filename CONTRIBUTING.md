@@ -1,25 +1,43 @@
 # Contributing to Omnix App
 
-Bug reports, documentation fixes, and code changes are welcome. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md). For a potential vulnerability, use the [private reporting process](SECURITY.md).
+Help is welcome with documentation, accessibility, testing on different devices, and fixes to the workspace and Omux clients. The [Code of Conduct](CODE_OF_CONDUCT.md) applies to participation in the project. Use the [security policy](SECURITY.md) to report vulnerabilities privately.
 
-## Report a bug or propose a change
+## Find work or report a problem
 
-Search existing issues first. A bug report should include the Omnix version or commit, OS and device, the shortest steps to reproduce the problem, and what you expected to happen. For UI issues, include a screenshot with sample data or with private information removed. For a feature request, describe the task you want to complete and where the current workflow falls short.
+- Browse [open issues](https://github.com/bibek200620/Omnix-App/issues). If an issue is already open, add any missing device details or reproduction steps there.
+- For a new bug, include your app version or commit, OS and device, the affected screen or workflow, steps to reproduce, and the expected and actual behavior. For an Omux connection issue, also include the Mac host version and whether you used a local network or Tailscale.
+- For a feature request, describe the task you're trying to accomplish and where the current workflow falls short. An issue is a good place to discuss substantial UI, API, or cross-platform changes before starting them.
 
-## Make a change
+## Set up a development checkout
 
-1. Create a branch and follow the [build guide](docs/build.md) for your target platform.
-2. Keep the change focused. Reuse the existing workspace UI and API patterns, and keep targets that share the code in mind.
-3. Run `npm test`. Build and exercise the affected platform when changing device-specific behavior. Use an authorized test workspace for changes that read or write workspace data.
-4. Open a pull request with the reason for the change, what you verified, and any affected platforms you couldn't test. Include before and after screenshots for visible changes.
+Fork the repository, clone your fork, and create a branch from `main`. Install Node.js with npm, Rust **1.92 or later**, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. From the repository root, run the following.
 
-## Verify the affected flow
+```sh
+npm ci
+npm test
+```
 
-| Area | Checks |
+Use `npm run tauri -- dev` for desktop development. Follow the [build guide](docs/build.md) for Android and iOS toolchains and signing. The [repository layout](README.md#repository-layout) shows where to find shared UI and platform code. Live workspace flows require an authorized test account and data you can safely modify.
+
+## Verify your change
+
+Run `npm test` for Rust or shared app changes. Build and exercise the affected platform for native or device changes. For documentation, verify the changed links and check the commands against the current setup.
+
+| Area | What to check |
 | --- | --- |
-| Sign-in | Complete sign-in, cancel the browser handoff, and check sign-out. Keep loopback available when running the desktop auth tests. |
-| Workspace UI | Switch spaces, verify search and Inbox show the active workspace, and open a task and return. Check source links and theme persistence when those surfaces change. |
-| Mobile | Try Android Back, the keyboard, safe areas, and a narrow screen. For resume changes, reopen the app and check the last workspace or draft. |
-| Omnix Control | Pair with a test Mac, verify reconnect and cancellation, and check that a failed send preserves the draft. |
+| Sign-in | Complete sign-in, cancel the browser handoff, and sign out. Keep local loopback available for desktop auth tests. |
+| Workspace UI | Switch workspaces, confirm Search and Inbox use the active workspace, and open a task and return. Test source links and theme persistence when they change. |
+| Mobile UI | On affected platforms, try a narrow screen, keyboard entry, and system navigation. For resume changes, reopen the app and check the last workspace or draft. |
+| Omux pairing and terminals | Use a test Mac. Check pairing, cancellation, and reconnect. For terminal input changes, check that a failed send preserves the draft. |
 
-Keep signing keys, service credentials, auth tokens, pairing links, and real workspace records out of commits, issues, and screenshots. Backend migration and notification verification scripts target managed services and belong in a maintainer workflow. [Backend guide](docs/backend.md)
+Use sample data or redact private information in logs, screenshots, and screen recordings. Keep credentials, signing keys, tokens, pairing links, and real workspace data out of GitHub submissions. The [backend guide](docs/backend.md) identifies the operations that use managed services.
+
+## Submit a pull request
+
+Open a pull request against `main` with a focused diff. Explain what changed, why it matters, and how you verified it. List the platforms you tested and any you couldn't test. Link the relevant issue and include before-and-after captures for visible changes. Keep follow-up changes in the same pull request so reviewers can see the full discussion.
+
+Contributor checks run on pull requests to `main` and cover desktop Rust tests on macOS and Windows, JavaScript checks, the Android debug build, and Swift package build and iOS source parsing. Check the results in your pull request. [Contributor checks workflow](.github/workflows/checks.yml)
+
+## Contributor credits
+
+After a push to `main`, the credits workflow counts commit authors and people whose pull requests were merged. It uploads the generated Markdown as a workflow artifact. Maintainers can enable automatic branch publication by setting the repository Actions variable `PUBLISH_CONTRIBUTOR_CREDITS` to `true`. Publication updates the `contributor-credits` branch. [Contributor credits](CONTRIBUTORS.md)
