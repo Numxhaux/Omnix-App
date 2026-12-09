@@ -17,6 +17,18 @@ val tauriProperties = Properties().apply {
 val hasFirebaseConfig = file("google-services.json").isFile
 if (hasFirebaseConfig) apply(plugin = "com.google.gms.google-services")
 
+val updateRepository = providers.environmentVariable("OMNIX_UPDATE_REPOSITORY")
+    .orElse("bibek200620/Omnix-App").get()
+require(updateRepository.matches(Regex("[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")))
+
+val releaseSigning = listOf(
+    "OMNIX_ANDROID_KEYSTORE", "OMNIX_ANDROID_STORE_PASSWORD",
+    "OMNIX_ANDROID_KEY_ALIAS", "OMNIX_ANDROID_KEY_PASSWORD",
+).map { providers.environmentVariable(it).orNull }
+require(releaseSigning.none { it != null } || releaseSigning.all { !it.isNullOrBlank() }) {
+    "Provide all four OMNIX_ANDROID signing variables for a signed release."
+}
+
 android {
     compileSdk = 37
     namespace = "in.co.omnix.workspace"
@@ -34,8 +46,19 @@ android {
         }
         minSdk = 26
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = providers.environmentVariable("OMNIX_ANDROID_VERSION_CODE")
+            .orElse(tauriProperties.getProperty("tauri.android.versionCode", "1")).get().toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"$updateRepository\"")
+    }
+    signingConfigs {
+        if (releaseSigning.all { it != null }) create("distribution") {
+            storeFile = file(releaseSigning[0]!!)
+            storePassword = releaseSigning[1]
+            keyAlias = releaseSigning[2]
+            keyPassword = releaseSigning[3]
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -51,6 +74,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("distribution")
             optimization {
                enable = true
             }
@@ -95,6 +119,7 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation("androidx.work:work-runtime:2.12.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

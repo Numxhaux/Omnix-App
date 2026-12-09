@@ -33,8 +33,9 @@ function mobileViews(icons) {
     const photo = profilePhoto(view.profile?.avatar_url);
     const profile = `<button type="button" class="plain icon phone-profile" data-action="nav:/settings" aria-label="Edit profile">${avatar(name)}${photo ? `<img src="${escape(photo)}" alt="">` : ''}</button>`;
     const bar = chat ? '' : `<nav class="navtab" aria-label="Mobile navigation">${tabs.map(([name, path, graphic]) => go(name, path, graphic, '', false, active === path ? 'aria-current="page"' : '')).join('')}</nav>`;
-    const update = view.appUpdate ? button('Update', 'app-update', 'Download', 'phone-update', false, 'aria-haspopup="dialog"') : '';
-    return `<div class="phone"><header class="topbar"><div class="phone-leading">${mode}${update}</div>${profile}</header>${context}${view.offlineCache ? '<p class="offline-cache" role="status">Offline · Showing saved content</p>' : ''}<div class="viewport">${body}</div>${bar}</div>`;
+    const update = view.appUpdate ? button('Update', 'app-update', 'Download', 'phone-update', false,
+      'aria-label="App update available" aria-haspopup="dialog"') : '';
+    return `<div class="phone"><header class="topbar">${mode}<div class="phone-trailing">${update}${profile}</div></header>${context}${view.offlineCache ? '<p class="offline-cache" role="status">Offline · Showing saved content</p>' : ''}<div class="viewport">${body}</div>${bar}</div>`;
   }
 
   function modeChoices() {
@@ -57,6 +58,7 @@ function mobileViews(icons) {
     return content(heading('More', 'Workspace tools and app settings.') +
       card(destinations.map(([name, path, graphic]) => row(name, '', graphic, 'nav:' + path))) +
       card([row('Settings', 'Account and workspace settings', 'Settings', 'nav:/settings'),
+        row('App updates', 'Check for updates and manage automatic downloads', 'Download', 'app-update'),
         row('Omux', 'Connect to Mac terminal sessions', 'Terminal', 'mobile-control')]));
   }
 

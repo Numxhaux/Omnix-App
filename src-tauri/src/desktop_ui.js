@@ -27,7 +27,8 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   const durableRecords = new Set(['/decisions', '/tasks', '/initiatives', '/history']);
   const state = {
     path: homeRoute, route: homeRoute, phone, user: '', workspace: null, workspaces: [], profile: null,
-    appUpdate: releaseVersion.test(savedUpdate) ? savedUpdate : '',
+    appUpdate: !phone && releaseVersion.test(savedUpdate) ? savedUpdate : '',
+    appUpdateChannel: '', appUpdateNotes: '',
     recents: [], unread: 0, collapsed: false, channel: null, thread: null, messages: [],
     draft: '', attachments: [], streaming: false, busy: false, evidence: '', sourceTab: 'Evidence',
     board: false, query: '', tab: '', filter: '', sort: '', period: '', work: [], attention: [], inbox: [], channels: [],
@@ -267,13 +268,24 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
   }
 
   function showPendingUpdate() {
-    if (!state.appUpdate || state.appUpdate === announcedUpdate || booting || !session || dialog.open) return;
+    if (phone || !state.appUpdate || state.appUpdate === announcedUpdate || booting || !session || dialog.open) return;
     announcedUpdate = state.appUpdate;
     try { store('omnix.appUpdate.announced', announcedUpdate); } catch { /* Suppress repeats for this session. */ }
     updateDialog();
   }
 
   function updateDialog() {
+    if (platform === 'ios') {
+      const testflight = state.appUpdateChannel === 'testflight';
+      const destination = testflight ? 'TestFlight' : 'App Store';
+      const notes = state.appUpdateNotes ? `<p class="update-notes">${v.escape(state.appUpdateNotes)}</p>` : '';
+      const open = state.appUpdate ? v.button('Open ' + destination, 'app-update-download', 'ExternalLink', 'primary') : '';
+      const automatic = v.button('Automatic update help', 'app-update-help', '', 'plain');
+      showDialog(state.appUpdate ? `Omnix ${state.appUpdate} is available` : 'App updates',
+        `${notes}<div class="dialog-actions">${automatic}${open}</div>`,
+        { description: `Manage automatic downloads in ${destination} settings.` });
+      return;
+    }
     showDialog(`Omnix ${state.appUpdate} is available`,
       `<div class="dialog-actions">${v.button('Later', 'close', '', 'plain')}${v.button('View update', 'app-update-download', 'Download', 'primary')}</div>`,
       { description: 'Open the release page for installation options.', closeButton: false });
@@ -281,9 +293,16 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
 
   function syncAppUpdate() {
     const version = window.omnixAvailableUpdate;
-    if (typeof version !== 'string' || !releaseVersion.test(version) || state.appUpdate === version) return;
+    if (typeof version !== 'string' || (version ? !releaseVersion.test(version) : platform !== 'android')) return;
+    if (state.appUpdate === version) return;
     state.appUpdate = version;
-    try { store(updateKey, version); } catch { /* The update remains available for this session. */ }
+    if (platform === 'ios') {
+      state.appUpdateChannel = window.omnixUpdateChannel === 'testflight' ? 'testflight' : 'app-store';
+      state.appUpdateNotes = typeof window.omnixUpdateNotes === 'string' ? window.omnixUpdateNotes : '';
+    }
+    if (!phone) {
+      try { store(updateKey, version); } catch { /* The update remains available for this session. */ }
+    }
     render();
   }
 
@@ -1132,7 +1151,13 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
         case 'switch': switcher(target); break;
         case 'collapse': state.collapsed = !state.collapsed; render(); root.querySelector('[data-action="collapse"]')?.focus(); break;
         case 'close': closeDialog(); break;
-        case 'app-update': if (state.appUpdate) updateDialog(); break;
+        case 'app-update':
+          if (platform === 'android') location.assign('/.well-known/omnix-update');
+          else if (phone || state.appUpdate) updateDialog();
+          break;
+        case 'app-update-help':
+          if (platform === 'ios') location.assign('/.well-known/omnix-update/help');
+          break;
         case 'app-update-download':
           closeDialog();
           location.assign('/.well-known/omnix-update');

@@ -96,6 +96,7 @@ fn can_open_web_page(url: &Url) -> bool {
         && !requires_system_browser(url)
         && !is_browser_action(url)
         && url.as_str() != app_update::ACTION_URL
+        && url.as_str() != app_update::HELP_URL
         && website_destination(url).is_none()
 }
 
@@ -230,8 +231,10 @@ pub fn run() {
                 .clone();
             config.url = WebviewUrl::External(HOME_URL.parse()?);
             let handle = app.handle().clone();
-            let update = Arc::new(Mutex::new(None::<semver::Version>));
+            let update = Arc::new(Mutex::new(None::<app_update::AvailableUpdate>));
             let page_update = update.clone();
+            #[cfg(target_os = "ios")]
+            let action_update = update.clone();
             let builder = WebviewWindowBuilder::from_config(app, &config)?;
             #[cfg(target_os = "macos")]
             let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
@@ -260,15 +263,30 @@ pub fn run() {
                         return false;
                     }
                     if url.as_str() == app_update::ACTION_URL {
-                        let destination = app_update::releases_url();
                         #[cfg(desktop)]
-                        if open::that_detached(destination).is_err() {
+                        if open::that_detached(app_update::releases_url()).is_err() {
                             eprintln!("Could not open the Omnix release page");
                         }
                         #[cfg(target_os = "android")]
-                        run_browser_action(handle.clone(), "openWebsite", destination);
+                        run_browser_action(handle.clone(), "showAppUpdates", "");
                         #[cfg(target_os = "ios")]
-                        ios::open_website(&destination);
+                        if let Some(destination) = action_update.lock().ok()
+                            .and_then(|value| value.as_ref()?.apple_url.clone()) {
+                            ios::open_website(destination.as_str());
+                        }
+                        return false;
+                    }
+                    if url.as_str() == app_update::HELP_URL {
+                        #[cfg(target_os = "ios")]
+                        {
+                            let testflight = action_update.lock().ok()
+                                .is_some_and(|value| value.as_ref().is_some_and(|update| update.apple_channel() == "testflight"));
+                            ios::open_website(if testflight {
+                                "https://testflight.apple.com/"
+                            } else {
+                                "https://support.apple.com/en-us/102629"
+                            });
+                        }
                         return false;
                     }
                     #[cfg(mobile)]
@@ -324,12 +342,13 @@ pub fn run() {
                     {
                         // Android can omit document-start injection after a server redirect.
                         let _ = webview.eval(native_ui_script());
+                        run_browser_action(webview.app_handle().clone(), "syncAppUpdates", "");
                         if event.url().path() == "/dashboard" {
                             run_browser_action(webview.app_handle().clone(), "showOfflineWorkspace", HOME_URL);
                         }
                     }
-                    if let Some(version) = page_update.lock().ok().and_then(|value| value.clone()) {
-                        let _ = webview.eval(update_script(&version));
+                    if let Some(update) = page_update.lock().ok().and_then(|value| value.clone()) {
+                        let _ = webview.eval(update_script(&update));
                     }
                     #[cfg(debug_assertions)]
                     match event.url().path() {
@@ -350,11 +369,11 @@ pub fn run() {
             let window = builder.build()?;
             if let Some(asset) = app_update::asset_name() {
                 tauri::async_runtime::spawn(async move {
-                    let Some(version) = app_update::check(asset).await else { return };
+                    let Some(available) = app_update::check(asset).await else { return };
                     if let Ok(mut value) = update.lock() {
-                        *value = Some(version.clone());
+                        *value = Some(available.clone());
                     }
-                    let _ = window.eval(update_script(&version));
+                    let _ = window.eval(update_script(&available));
                 });
             }
             Ok(())
@@ -363,10 +382,11 @@ pub fn run() {
         .expect("could not start Omnix");
 }
 
-fn update_script(version: &semver::Version) -> String {
+fn update_script(update: &app_update::AvailableUpdate) -> String {
+    let notes = serde_json::to_string(&update.notes).expect("update notes");
     format!(
-        "if (location.origin === 'https://www.omni-x.co.in') {{ window.omnixAvailableUpdate = '{}'; window.dispatchEvent(new Event('omnix-app-update')); }}",
-        version,
+        "if (location.origin === 'https://www.omni-x.co.in') {{ window.omnixAvailableUpdate = '{}'; window.omnixUpdateChannel = '{}'; window.omnixUpdateNotes = {notes}; window.dispatchEvent(new Event('omnix-app-update')); }}",
+        update.version, update.apple_channel(),
     )
 }
 
