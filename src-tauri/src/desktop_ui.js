@@ -238,6 +238,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     const focused = root.activeElement;
     const field = ['draft', 'search'].includes(focused?.id) ? focused.id : '';
     const selection = field ? [focused.selectionStart, focused.selectionEnd] : [];
+    if (field === 'search') selection.push(focused.selectionDirection);
     const scrollTarget = phone ? '.phone-body, .viewport > .content' : '.viewport';
     const scroll = root.querySelector(scrollTarget)?.scrollTop || 0;
     const phoneRoute = phone ? routeKey(state.route) : null;
@@ -262,7 +263,7 @@ function installOmnixDesktop(css, icons, makeViews, makeSettings, makeData, crea
     if (field) {
       const target = root.getElementById(field);
       target?.focus({ preventScroll: true });
-      if (field === 'draft' && selection[0] !== null) target?.setSelectionRange(...selection);
+      if (selection[0] !== null) target?.setSelectionRange(...selection);
     }
     showPendingUpdate();
   }
