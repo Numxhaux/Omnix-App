@@ -87,7 +87,7 @@ public final class ControlActivity extends ComponentActivity {
     private static final int TERMINAL_TEXT = 0xffe7edf4;
     private static final int TERMINAL_BACKGROUND = 0xff172333;
 
-    private enum Panel { DEVICES, ADD_DEVICE, ACCOUNT, TERMINAL_PREFERENCES }
+    private enum Panel { DEVICES, ADD_DEVICE, ACCOUNT, NOTIFICATIONS, TERMINAL_PREFERENCES }
     private record WorkspaceProfile(String id, OmnixAccount.Session session, String name, String photo) {}
     private Panel panel = Panel.DEVICES;
     private int terminalTextSize = 14;
@@ -169,6 +169,7 @@ public final class ControlActivity extends ComponentActivity {
     private WorkspaceProfile workspaceProfile;
     private Bitmap profileBitmap;
     private ImageView profileImage;
+    private android.widget.ImageButton notificationBell;
     private List<OmnixAccount.Mac> macs = Collections.emptyList();
     private boolean browserPending;
     private boolean accountConnecting;
@@ -377,6 +378,76 @@ public final class ControlActivity extends ComponentActivity {
         showTerminals();
     }
 
+    private String notificationOwner() {
+        String account = accountID();
+        if (!account.isEmpty()) return account;
+        try { return remembered ? pairingFingerprint(Pairing.parse(savedPairingLink)) : ""; }
+        catch (IllegalArgumentException invalid) { return ""; }
+    }
+
+    private void captureNotifications(List<TerminalClient.Terminal> list) {
+        if (deviceID == null) return;
+        var events = list.stream().map(terminal -> TerminalNotifications.fromTerminal(deviceID, terminal))
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toList());
+        if (TerminalNotifications.remember(this, notificationOwner(), events)) {
+            if (panel == Panel.NOTIFICATIONS) showNotifications();
+            else updateNotificationBell();
+        }
+    }
+
+    private void updateNotificationBell() {
+        if (notificationBell == null) return;
+        long unread = TerminalNotifications.history(this, notificationOwner()).stream()
+                .filter(event -> !event.read()).count();
+        notificationBell.setColorFilter(unread == 0 ? colors.secondary() : colors.action());
+        notificationBell.setContentDescription(unread == 0 ? "Omux notifications"
+                : "Omux notifications, " + unread + " unread");
+    }
+
+    private void showNotifications() {
+        panel = Panel.NOTIFICATIONS;
+        page("", "Back", () -> {
+            if (connected) goBackToTerminals();
+            else showPairing();
+        });
+        LinearLayout list = scrollingContent();
+        pageHeading(list, "Notifications", "Activity from your Omux terminals.");
+        String owner = notificationOwner();
+        List<TerminalNotifications.Event> history = TerminalNotifications.history(this, owner);
+        if (history.stream().anyMatch(event -> !event.read())) {
+            place(list, button("Mark all as read", false, () -> {
+                TerminalNotifications.markRead(this, owner, null);
+                showNotifications();
+            }), 16);
+        }
+        for (boolean read : new boolean[] { false, true }) {
+            place(list, heading(read ? "Read" : "Unread", 18), 22);
+            List<TerminalNotifications.Event> section = history.stream().filter(event -> event.read() == read).collect(java.util.stream.Collectors.toList());
+            if (section.isEmpty()) {
+                place(list, label(read ? "No read notifications." : "You’re all caught up.", 14, colors.secondary()), 8);
+            }
+            for (TerminalNotifications.Event event : section) {
+                String name = event.title().isEmpty() ? "Mac terminal" : event.title();
+                String time = android.text.format.DateUtils.getRelativeTimeSpanString(event.time()).toString();
+                place(list, deviceRow(name, event.detail() + "\n" + time, () -> {
+                    TerminalNotifications.markRead(this, owner, event.id());
+                    if (connected && event.device().equalsIgnoreCase(deviceID)) {
+                        for (TerminalClient.Terminal terminal : terminals) {
+                            if (terminal.id().equalsIgnoreCase(event.terminal())) {
+                                panel = Panel.DEVICES;
+                                openTerminal(terminal);
+                                return;
+                            }
+                        }
+                    }
+                    showNotifications();
+                    new android.app.AlertDialog.Builder(this).setTitle(name)
+                            .setMessage(event.detail()).setPositiveButton("Done", null).show();
+                }), 8);
+            }
+        }
+    }
+
     private String accountID() {
         if (usesWorkspace) return workspaceProfile == null ? "" : workspaceProfile.id();
         return accountSession == null ? "" : accountSession.userID();
@@ -387,6 +458,8 @@ public final class ControlActivity extends ComponentActivity {
         AttentionWatch.Target target = AttentionWatch.target(intent.getStringExtra(AttentionWatch.WATCH_ID));
         if (target == null) return false;
         if (!accountID().isEmpty() && !target.account().equals(accountID())) return false;
+        String event = intent.getStringExtra(AttentionWatch.ATTENTION_ID);
+        if (event != null) TerminalNotifications.markRead(this, notificationOwner(), event);
         if (client != null && (!connected || !target.device().equals(deviceID))) disconnect(null);
         inbox = true;
         currentId = intent.getStringExtra(AttentionWatch.TERMINAL_ID);
@@ -412,14 +485,14 @@ public final class ControlActivity extends ComponentActivity {
         inbox = true;
         currentId = intent.getStringExtra(OmuxPush.TERMINAL);
         openedAttention = intent.getStringExtra(OmuxPush.EVENT);
+        if (openedAttention != null) TerminalNotifications.markRead(this, notificationOwner(), openedAttention);
         if (connected) {
             openNotificationAfterRefresh = true;
             scheduleRefresh(0);
         } else {
             currentId = null;
             openedAttention = null;
-            connectionError = "Open the paired Mac to check its activity.";
-            showPairing();
+            showNotifications();
         }
         return true;
     }
@@ -705,8 +778,8 @@ public final class ControlActivity extends ComponentActivity {
 
     private void scan() {
         if (client != null) return;
-        scanner.launch(new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt("Scan the QR code from omux on your Mac").setBeepEnabled(false));
+        scanner.launch(new ScanOptions().setCaptureActivity(PairingScannerActivity.class)
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false));
     }
 
     private void handleScan(ScanIntentResult result) {
@@ -798,6 +871,7 @@ public final class ControlActivity extends ComponentActivity {
                     connectedRoutes = List.of(credential);
                     connected = true;
                     accountConnection = !remember;
+                    captureNotifications(list);
                     openSelectedOrList();
                     scheduleRefresh(0);
                 });
@@ -1154,6 +1228,7 @@ public final class ControlActivity extends ComponentActivity {
                     if (client != attempt) return;
                     boolean changed = !terminals.equals(list);
                     terminals = list;
+                    captureNotifications(list);
                     refreshing = false;
                     if (openNotificationAfterRefresh && java.util.Objects.equals(currentId, selectedId)) {
                         openNotificationAfterRefresh = false;
@@ -1392,7 +1467,13 @@ public final class ControlActivity extends ComponentActivity {
                 output.setTextColor(screen.foreground() == 0 ? TERMINAL_TEXT : screen.foreground());
                 outputScroll.setBackgroundColor(screen.background() == 0 ? TERMINAL_BACKGROUND : screen.background());
                 output.setText(screen.styledText());
-                if (follow) outputScroll.post(() -> outputScroll.smoothScrollTo(0, output.getHeight()));
+                if (follow) {
+                    ScrollView scroll = outputScroll;
+                    TextView currentOutput = output;
+                    scroll.post(() -> {
+                        if (scroll.isAttachedToWindow()) scroll.scrollTo(scroll.getScrollX(), currentOutput.getHeight());
+                    });
+                }
             }
         }
         boolean running = terminal != null && terminal.running();
@@ -1551,6 +1632,7 @@ public final class ControlActivity extends ComponentActivity {
     private void page(String heading, String action, Runnable perform) {
         back.setEnabled(panel != Panel.DEVICES || (connected ? currentId != null : client != null));
         profileImage = null;
+        notificationBell = null;
         pairingProgress = null;
         pairingInputs.clear();
         linkField = null;
@@ -1591,7 +1673,17 @@ public final class ControlActivity extends ComponentActivity {
         titleSpace.rightMargin = dp(8);
         bar.addView(title, titleSpace);
         if (action != null) bar.addView(button(action, false, perform));
-        if (action == null) bar.addView(accountAvatar());
+        boolean modeHome = panel == Panel.DEVICES && currentId == null;
+        if (modeHome) {
+            notificationBell = new android.widget.ImageButton(this);
+            notificationBell.setImageResource(R.drawable.ic_terminal_notifications);
+            notificationBell.setBackground(background(Color.TRANSPARENT, 24, true));
+            notificationBell.setTooltipText("Omux notifications");
+            notificationBell.setOnClickListener(view -> showNotifications());
+            bar.addView(notificationBell, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            updateNotificationBell();
+        }
+        if (action == null || modeHome) bar.addView(accountAvatar());
         // Omnix counts the divider within its 52 dp header.
         content.addView(bar, new LinearLayout.LayoutParams(-1, dp(52) - dp(1)));
         divider(content);

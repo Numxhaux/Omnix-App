@@ -20,6 +20,13 @@ record TerminalFrame(String text, int foreground, int background, List<Run> runs
     record Run(int start, int length, int foreground, int background, int style) {}
 
     static TerminalFrame decode(JSONObject snapshot) throws JSONException {
+        StringBuilder history = new StringBuilder();
+        JSONArray previous = snapshot.optJSONArray("scrollback");
+        if (previous != null) {
+            for (int index = Math.max(0, previous.length() - 400); index < previous.length(); index++) {
+                history.append(previous.getString(index)).append('\n');
+            }
+        }
         JSONObject appearance = snapshot.optJSONObject("appearance");
         if (appearance != null && appearance.has("text")) {
             String text = appearance.getString("text");
@@ -32,17 +39,17 @@ record TerminalFrame(String text, int foreground, int background, List<Run> runs
                     int start = item.optInt("offset", -1);
                     int length = item.optInt("length", 0);
                     if (start < 0 || start > text.length() || length <= 0 || length > text.length() - start) continue;
-                    runs.add(new Run(start, length, rgb(item, "foreground", 0), rgb(item, "background", 0),
+                    runs.add(new Run(history.length() + start, length, rgb(item, "foreground", 0), rgb(item, "background", 0),
                             item.optInt("style", 0)));
                 }
             }
-            return new TerminalFrame(text, rgb(appearance, "foreground", 0), rgb(appearance, "background", 0),
+            return new TerminalFrame(history.append(text).toString(), rgb(appearance, "foreground", 0), rgb(appearance, "background", 0),
                     java.util.Collections.unmodifiableList(runs));
         }
         JSONArray lines = snapshot.getJSONArray("lines");
         int end = lines.length();
         while (end > 0 && lines.getString(end - 1).isEmpty()) end--;
-        StringBuilder text = new StringBuilder();
+        StringBuilder text = history;
         for (int index = 0; index < end; index++) {
             if (index != 0) text.append('\n');
             text.append(lines.getString(index));

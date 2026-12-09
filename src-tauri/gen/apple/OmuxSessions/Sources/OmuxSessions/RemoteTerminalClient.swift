@@ -142,7 +142,7 @@ public final class RemoteTerminalClient {
     }
 
     public func screen(for id: UUID) async throws -> TerminalSnapshot {
-        let reply = try await request(.screen, sessionID: id)
+        let reply = try await request(.screen, sessionID: id, includeScrollback: true)
         guard let screen = reply.screen else { throw RemoteSessionError.invalidMessage }
         return screen
     }
@@ -151,10 +151,10 @@ public final class RemoteTerminalClient {
         _ = try await request(.input, sessionID: id, bytes: bytes)
     }
 
-    private func request(_ operation: RemoteRequest.Operation, sessionID: UUID? = nil, bytes: Data? = nil, timeout: Duration = .seconds(8)) async throws -> RemoteReply {
+    private func request(_ operation: RemoteRequest.Operation, sessionID: UUID? = nil, bytes: Data? = nil, includeScrollback: Bool? = nil, timeout: Duration = .seconds(8)) async throws -> RemoteReply {
         guard connected, let peer, pending.count < 8 else { throw RemoteSessionError.disconnected }
         let id = UUID()
-        let request = RemoteRequest(id: id, operation: operation, sessionID: sessionID, bytes: bytes)
+        let request = RemoteRequest(id: id, operation: operation, sessionID: sessionID, bytes: bytes, includeScrollback: includeScrollback)
         let reply = try await withCheckedThrowingContinuation { continuation in
             pending[id] = continuation
             timeouts[id] = Task { [weak self, weak peer] in

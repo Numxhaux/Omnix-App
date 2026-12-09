@@ -37,20 +37,20 @@ public struct SessionPairing: Sendable, Equatable {
               parts.scheme == Self.scheme, parts.host == "pair", parts.path.isEmpty,
               parts.user == nil, parts.password == nil, parts.port == nil,
               let query = parts.queryItems, query.count == 3,
-              let version = query.first(where: { $0.name == "v" })?.value, ["1", "2"].contains(version),
+              let version = query.first(where: { $0.name == "v" })?.value, ["3", "4"].contains(version),
               let host = query.first(where: { $0.name == "host" })?.value,
               let rawPort = query.first(where: { $0.name == "port" })?.value,
               let port = UInt16(rawPort), let secret = parts.fragment, secret.count == 43,
               let key = Data(base64Encoded: secret.replacingOccurrences(of: "-", with: "+")
                 .replacingOccurrences(of: "_", with: "/") + "=") else { throw RemoteSessionError.invalidPairing }
-        try self.init(host: host, port: port, key: key, isInvitation: version == "2")
+        try self.init(host: host, port: port, key: key, isInvitation: version == "3")
     }
 
     public var link: String {
         var parts = URLComponents()
         parts.scheme = Self.scheme
         parts.host = "pair"
-        parts.queryItems = [.init(name: "v", value: isInvitation ? "2" : "1"), .init(name: "host", value: host), .init(name: "port", value: String(port))]
+        parts.queryItems = [.init(name: "v", value: isInvitation ? "3" : "4"), .init(name: "host", value: host), .init(name: "port", value: String(port))]
         parts.fragment = key.base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         return parts.string!
@@ -77,6 +77,7 @@ struct RemoteRequest: Codable {
     let operation: Operation
     let sessionID: UUID?
     let bytes: Data?
+    var includeScrollback: Bool? = nil
 }
 
 struct RemoteReply: Codable {

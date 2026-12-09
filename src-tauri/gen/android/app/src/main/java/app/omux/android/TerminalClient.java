@@ -272,7 +272,7 @@ final class TerminalClient implements Closeable {
         JSONObject request = new JSONObject().put("id", id).put("operation", operation)
                 .put("sessionID", sessionId).put("bytes", bytes)
                 .put("attentionID", attentionId).put("replyID", replyId).put("attachmentName", attachmentName);
-        if ("screen".equals(operation)) request.put("includeAppearance", true);
+        if ("screen".equals(operation)) request.put("includeAppearance", true).put("includeScrollback", true);
         if (previewPort > 0) request.put("previewPort", previewPort);
         output.write((request + "\n").getBytes(StandardCharsets.UTF_8));
         output.flush();

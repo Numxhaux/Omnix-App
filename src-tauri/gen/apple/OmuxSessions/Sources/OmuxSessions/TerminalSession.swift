@@ -27,4 +27,5 @@ public struct TerminalSnapshot: Codable, Sendable {
     public let session: TerminalSessionInfo
     public let sequence: UInt64
     public let lines: [String]
+    public let scrollback: [String]?
 }
