@@ -916,12 +916,12 @@ public final class ControlActivity extends ComponentActivity {
         place(form, heading("Remote access", 18), 24);
         place(form, button("Open Tailscale", false, this::openTailscale), 8);
         Switch followTailscale = new Switch(this);
-        followTailscale.setText("Connect Tailscale while the app is open");
+        followTailscale.setText("Connect Tailscale automatically");
         followTailscale.setMinHeight(dp(48));
         followTailscale.setChecked(TailscaleSession.enabled(this));
         followTailscale.setOnCheckedChangeListener((button, checked) -> TailscaleSession.setEnabled(this, checked));
         place(form, followTailscale, 12);
-        place(form, label("Omnix disconnects Tailscale in the background if it started the connection.",
+        place(form, label("Tailscale stays connected in the background. Open Tailscale to disconnect.",
                 14, colors.secondary()), 4);
         place(form, button("Terminal preferences", false, this::showTerminalPreferences), 16);
         if (!usesWorkspace && accountSession != null && !accountSession.refresh().isEmpty()) {
