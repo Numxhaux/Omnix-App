@@ -51,9 +51,16 @@ function desktopData(api, view) {
       if (path === '/github') return cells[0] === (state.tab || 'Open');
       return true;
     });
-    if (state.sort === 'Name A–Z') rows.sort((a, b) => a.title.localeCompare(b.title));
-    if (state.sort === 'Status') rows.sort((a, b) => a.cells[model.statusIndex ?? 0].localeCompare(b.cells[model.statusIndex ?? 0]));
-    if (state.sort === 'Newest first') rows.sort((a, b) => (b.item.updated_at || b.item.created_at || '').localeCompare(a.item.updated_at || a.item.created_at || ''));
+    const byName = (a, b) => a.title.localeCompare(b.title);
+    const byStatus = (a, b) => a.cells[model.statusIndex ?? 0].localeCompare(b.cells[model.statusIndex ?? 0]);
+    const byNewest = (a, b) => (b.item.updated_at || b.item.created_at || '').localeCompare(a.item.updated_at || a.item.created_at || '');
+    const byId = (a, b) => String(a.item.id ?? '').localeCompare(String(b.item.id ?? ''));
+    // Chain the remaining keys so records that tie on the primary sort key
+    // still land in one deterministic order instead of input order.
+    const stable = primary => (a, b) => primary(a, b) || byName(a, b) || byNewest(a, b) || byId(a, b);
+    if (state.sort === 'Name A–Z') rows.sort(stable(byName));
+    if (state.sort === 'Status') rows.sort(stable(byStatus));
+    if (state.sort === 'Newest first') rows.sort(stable(byNewest));
     return { ...model, rows };
   }
 
