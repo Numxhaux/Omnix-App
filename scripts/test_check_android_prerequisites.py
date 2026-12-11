@@ -20,6 +20,22 @@ class AndroidPrerequisitesTests(unittest.TestCase):
                 return "javac 17.0.12" if args[-1] == "-version" else "aarch64-linux-android\nx86_64-unknown-linux-gnu"
             self.assertEqual([ok for ok, _, _ in check("    compileSdk = 37", env, run)], [True] * 4)
 
+    def test_ci_sdk_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            platforms = Path(tmp) / "platforms"
+            jar = platforms / "android-37.0/android.jar"
+            jar.parent.mkdir(parents=True)
+            env = {"ANDROID_HOME": tmp}
+
+            self.assertFalse(check("compileSdk = 37", env, lambda args: "")[1][0])
+            jar.touch()
+            self.assertTrue(check("compileSdk = 37", env, lambda args: "")[1][0])
+            self.assertFalse(check("compileSdk = 38", env, lambda args: "")[1][0])
+
+    def test_missing_platform_suggests_package_used_in_ci(self):
+        results = check("compileSdk = 37", {}, lambda args: "")
+        self.assertIn('sdkmanager --install "platforms;android-37.0"', results[1][2])
+
     def test_missing_setup(self):
         results = check("compileSdk = 37", {}, lambda args: "")
         self.assertEqual([ok for ok, _, _ in results], [False] * 4)
